@@ -178,7 +178,8 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
       });
     return () => { active = false; };
   }, [activeLesson]);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  // The lesson's video, or its audio for a narrated lecture
+  const videoRef = useRef<HTMLMediaElement | null>(null);
   const progressSaveTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const sessionStartTime = useRef<number>(Date.now());
 
@@ -920,7 +921,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
                         );
                       }
                       const lessonBoard = board && board.lessonId === activeLesson.id ? board.board : null;
-                      const markWatched = (video: HTMLVideoElement) => {
+                      const markWatched = (video: HTMLMediaElement) => {
                         if (!hasAccess || preview) return;
                         if (activeLesson && !completedLessons.has(activeLesson.id) && courseId) {
                           updateProgressMutation.mutate({
@@ -937,43 +938,74 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
                           sonnerToast.success('Lesson completed!');
                         }
                       };
+                      // Progress, resuming and an expired private link work the same for video and audio
+                      const mediaProps = {
+                        ref: (el: HTMLMediaElement | null) => { videoRef.current = el; },
+                        src: safeUrl(url),
+                        controls: true,
+                        preload: 'metadata' as const,
+                        onLoadedMetadata: (e: React.SyntheticEvent<HTMLMediaElement>) => {
+                          const media = e.currentTarget;
+                          const r = resumeAt.current;
+                          if (!r || r.lessonId !== activeLesson.id) return;
+                          resumeAt.current = null;
+                          // Start again from the beginning when the student had nearly finished
+                          if (!Number.isFinite(media.duration) || r.time < media.duration - 10) media.currentTime = r.time;
+                          if (r.play) media.play().catch(() => {});
+                        },
+                        onError: (e: React.SyntheticEvent<HTMLMediaElement>) => {
+                          // Usually an expired private link (after a long pause): get a fresh one and carry on
+                          const media = e.currentTarget;
+                          if (!parseStorageUrl(activeLesson.url)) return;
+                          const tries = mediaRetry.lessonId === activeLesson.id ? mediaRetry.n : 0;
+                          if (tries >= 3) return;
+                          // Keep a saved spot that was not used yet (the error came before the media loaded)
+                          const pending = resumeAt.current?.lessonId === activeLesson.id ? resumeAt.current : null;
+                          resumeAt.current = {
+                            lessonId: activeLesson.id,
+                            time: media.currentTime > 0 ? media.currentTime : (pending?.time ?? 0),
+                            play: media.currentTime > 0 || !!pending?.play,
+                          };
+                          setMediaRetry({ lessonId: activeLesson.id, n: tries + 1 });
+                        },
+                        onTimeUpdate: (e: React.SyntheticEvent<HTMLMediaElement>) => {
+                          const media = e.currentTarget;
+                          if (Number.isFinite(media.duration) && media.duration > 0 && media.currentTime / media.duration >= 0.9) markWatched(media);
+                        },
+                        onEnded: (e: React.SyntheticEvent<HTMLMediaElement>) => markWatched(e.currentTarget),
+                      };
+
+                      // A narrated lecture: the voice plays below while the board is the picture
+                      if (/\.(mp3|m4a|wav|ogg)(?:[?#]|$)/i.test(activeLesson.url)) {
+                        return (
+                          <div className="space-y-3">
+                            <div className="h-[26rem] sm:h-auto sm:aspect-video min-w-0">
+                              {lessonBoard ? (
+                                <Suspense fallback={<div className="h-full rounded-2xl bg-slate-900" />}>
+                                  <LectureBoard board={lessonBoard} videoRef={videoRef} heading={activeLesson.title} large />
+                                </Suspense>
+                              ) : (
+                                <div className="h-full rounded-2xl bg-slate-900 flex flex-col items-center justify-center text-center px-6">
+                                  <p className="text-xs uppercase tracking-widest text-sky-300/80">Narrated lecture</p>
+                                  <p className="mt-2 text-lg font-semibold text-white">{activeLesson.title}</p>
+                                  <p className="mt-1 text-xs text-slate-400">Press play below to listen.</p>
+                                </div>
+                              )}
+                            </div>
+                            <div className="rounded-2xl bg-slate-100 dark:bg-navy-800 px-3 py-2 shadow-sm">
+                              <audio {...mediaProps} className="w-full" />
+                            </div>
+                          </div>
+                        );
+                      }
+
                       // The layout keeps the same video element whether or not the board is shown,
                       // so the board arriving a moment later never restarts the video
                       return (
                         <div className={lessonBoard ? 'grid gap-3 grid-cols-1 xl:grid-cols-2 items-stretch' : ''}>
                           <div className="min-w-0">
                             <div className="rounded-2xl overflow-hidden bg-black shadow-lg">
-                              <video ref={videoRef} src={safeUrl(url)} controls playsInline preload="metadata" className="w-full aspect-video"
-                                onLoadedMetadata={e => {
-                                  const video = e.currentTarget;
-                                  const r = resumeAt.current;
-                                  if (!r || r.lessonId !== activeLesson.id) return;
-                                  resumeAt.current = null;
-                                  // Start again from the beginning when the student had nearly finished
-                                  if (!Number.isFinite(video.duration) || r.time < video.duration - 10) video.currentTime = r.time;
-                                  if (r.play) video.play().catch(() => {});
-                                }}
-                                onError={e => {
-                                  // Usually an expired private link (after a long pause): get a fresh one and carry on
-                                  const video = e.currentTarget;
-                                  if (!parseStorageUrl(activeLesson.url)) return;
-                                  const tries = mediaRetry.lessonId === activeLesson.id ? mediaRetry.n : 0;
-                                  if (tries >= 3) return;
-                                  // Keep a saved spot that was not used yet (the error came before the video loaded)
-                                  const pending = resumeAt.current?.lessonId === activeLesson.id ? resumeAt.current : null;
-                                  resumeAt.current = {
-                                    lessonId: activeLesson.id,
-                                    time: video.currentTime > 0 ? video.currentTime : (pending?.time ?? 0),
-                                    play: video.currentTime > 0 || !!pending?.play,
-                                  };
-                                  setMediaRetry({ lessonId: activeLesson.id, n: tries + 1 });
-                                }}
-                                onTimeUpdate={e => {
-                                  const video = e.currentTarget;
-                                  if (Number.isFinite(video.duration) && video.duration > 0 && video.currentTime / video.duration >= 0.9) markWatched(video);
-                                }}
-                                onEnded={e => markWatched(e.currentTarget)}
-                              />
+                              <video {...mediaProps} playsInline className="w-full aspect-video" />
                             </div>
                           </div>
                           {lessonBoard && (

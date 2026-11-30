@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { X, Video, Loader2, CheckCircle2, AlertTriangle, FileText, Pencil, Download } from 'lucide-react';
-import { callLectureApi, lectureMinutes, scriptsAsText, downloadText, fileNameFrom } from '../../lib/lectureApi';
+import { X, Video, Loader2, CheckCircle2, AlertTriangle, FileText, Pencil, Download, Mic } from 'lucide-react';
+import { callLectureApi, lectureMinutes, scriptsAsText, downloadText, fileNameFrom, savedLectureStyle, saveLectureStyle } from '../../lib/lectureApi';
+import type { LectureStyle } from '../../lib/lectureApi';
+import NarrationVoicePicker from './NarrationVoicePicker';
+import LectureStylePicker from './LectureStylePicker';
 import type { LecturePart } from '../../lib/lectureApi';
 import LecturePresenterPicker from './LecturePresenterPicker';
 import LectureVideoModal from './LectureVideoModal';
@@ -41,6 +44,9 @@ export default function CourseLecturesModal({ courseId, courseTitle, sections, o
   const [avatarId, setAvatarId] = useState('');
   const [voiceId, setVoiceId] = useState('');
   const [reviewed, setReviewed] = useState(false);
+  // Voice over the live board (ElevenLabs, cheaper) or a presenter video (HeyGen)
+  const [style, setStyle] = useState<LectureStyle>(savedLectureStyle);
+  const [narrationVoice, setNarrationVoice] = useState('');
   const [reviewWeek, setReviewWeek] = useState<WeekInfo | null>(null);
   const readyCountRef = useRef(0);
   const onLessonAddedRef = useRef(onLessonAdded);
@@ -111,11 +117,15 @@ export default function CourseLecturesModal({ courseId, courseTitle, sections, o
     setBusy('render');
     setErrors([]);
     const failures: string[] = [];
+    const narrate = style === 'voice';
     for (let i = 0; i < readyToMake.length; i++) {
       const week = readyToMake[i];
-      setProgress(`Starting video ${i + 1} of ${readyToMake.length}: ${week.title}`);
+      setProgress(narrate
+        ? `Recording narration ${i + 1} of ${readyToMake.length}: ${week.title}`
+        : `Starting video ${i + 1} of ${readyToMake.length}: ${week.title}`);
       try {
-        await callLectureApi('render', { section_id: week.id, avatar_id: avatarId, voice_id: voiceId });
+        if (narrate) await callLectureApi('narrate', { section_id: week.id, voice_id: narrationVoice });
+        else await callLectureApi('render', { section_id: week.id, avatar_id: avatarId, voice_id: voiceId });
       } catch (e) {
         const text = e instanceof Error ? e.message : 'Failed.';
         failures.push(`${week.title}: ${text}`);
@@ -156,7 +166,7 @@ export default function CourseLecturesModal({ courseId, courseTitle, sections, o
     none: 'No script yet',
     draft: 'Script ready to review',
     making: 'Video being made…',
-    ready: 'Video ready',
+    ready: 'Lecture ready',
     failed: 'Needs attention',
   };
 
@@ -271,14 +281,19 @@ export default function CourseLecturesModal({ courseId, courseTitle, sections, o
 
               {readyToMake.length > 0 && !busy && (
                 <div className="space-y-4 border-t border-slate-100 pt-5">
-                  <LecturePresenterPicker
-                    avatarId={avatarId}
-                    voiceId={voiceId}
-                    onChange={v => { setAvatarId(v.avatarId); setVoiceId(v.voiceId); }}
-                  />
+                  <LectureStylePicker value={style} onChange={next => { setStyle(next); saveLectureStyle(next); }} />
+                  {style === 'voice' ? (
+                    <NarrationVoicePicker voiceId={narrationVoice} onChange={setNarrationVoice} />
+                  ) : (
+                    <LecturePresenterPicker
+                      avatarId={avatarId}
+                      voiceId={voiceId}
+                      onChange={v => { setAvatarId(v.avatarId); setVoiceId(v.voiceId); }}
+                    />
+                  )}
                   <label className="flex items-start gap-2.5 text-sm text-slate-700 cursor-pointer bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
                     <input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} className="mt-0.5 accent-sky-600" />
-                    <span>I have reviewed the scripts for the {readyToMake.length} week{readyToMake.length === 1 ? '' : 's'} listed as ready. The presenter will say exactly what each script says, and videos are charged by the minute.</span>
+                    <span>I have reviewed the scripts for the {readyToMake.length} week{readyToMake.length === 1 ? '' : 's'} listed as ready. The {style === 'voice' ? 'voice' : 'presenter'} will say exactly what each script says, and the {style === 'voice' ? 'voice service charges by length' : 'videos are charged by the minute'}.</span>
                   </label>
                 </div>
               )}
@@ -308,13 +323,23 @@ export default function CourseLecturesModal({ courseId, courseTitle, sections, o
               </button>
             )}
             {!busy && readyToMake.length > 0 && (
-              <button
-                onClick={makeVideos}
-                disabled={!reviewed || !avatarId || !voiceId}
-                className="flex items-center gap-2 px-5 py-2.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors"
-              >
-                <Video className="w-4 h-4" /> Make {readyToMake.length} video{readyToMake.length === 1 ? '' : 's'} (about {draftMinutes} min in total)
-              </button>
+              style === 'voice' ? (
+                <button
+                  onClick={makeVideos}
+                  disabled={!reviewed || !narrationVoice}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors"
+                >
+                  <Mic className="w-4 h-4" /> Narrate {readyToMake.length} lecture{readyToMake.length === 1 ? '' : 's'} (about {draftMinutes} min in total)
+                </button>
+              ) : (
+                <button
+                  onClick={makeVideos}
+                  disabled={!reviewed || !avatarId || !voiceId}
+                  className="flex items-center gap-2 px-5 py-2.5 bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors"
+                >
+                  <Video className="w-4 h-4" /> Make {readyToMake.length} video{readyToMake.length === 1 ? '' : 's'} (about {draftMinutes} min in total)
+                </button>
+              )
             )}
           </div>
         )}

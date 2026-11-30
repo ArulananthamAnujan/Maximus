@@ -18,13 +18,18 @@ export interface Board {
   embedded?: boolean;
   composite_path?: string;
   original_path?: string;
+  /** For a narrated lecture: the second each step's words are spoken (exact, from the voice service) */
+  times?: Array<number | null>;
 }
 
 interface Props {
   board: Board;
-  videoRef: RefObject<HTMLVideoElement | null>;
+  /** The lecture's video, or its audio for a narrated lecture */
+  videoRef: RefObject<HTMLMediaElement | null>;
   /** Shown before the first step. */
   heading?: string;
+  /** The board is the main picture (a narrated lecture): larger text */
+  large?: boolean;
 }
 
 // ─── A tiny highlighter (no HTML injection: it returns React nodes) ─────────
@@ -75,7 +80,7 @@ const fileName = (step: BoardStep) => step.title || ({ python: 'lesson.py', sql:
  * output, or key points appearing one by one. Everything is worked out from the
  * video's current time, so pausing and skipping always show the right state.
  */
-export default function LectureBoard({ board, videoRef, heading }: Props) {
+export default function LectureBoard({ board, videoRef, heading, large }: Props) {
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
@@ -106,11 +111,14 @@ export default function LectureBoard({ board, videoRef, heading }: Props) {
     };
   }, [videoRef]);
 
-  // Each step's start time, from where its words fall in the script (speech is steady)
+  // Each step's start time: exact for a narrated lecture, otherwise from where its words fall
+  // in the script (speech is steady). Shown a moment before the words are spoken.
   const starts = useMemo(() => {
     const total = Math.max(1, board.total_words);
-    // Show each step a moment before the words are spoken
-    return board.steps.map(s => Math.max(0, (s.at / total) * duration - 0.4));
+    return board.steps.map((s, i) => {
+      const exact = board.times?.[i];
+      return Math.max(0, (typeof exact === 'number' ? exact : (s.at / total) * duration) - 0.4);
+    });
   }, [board, duration]);
 
   const index = duration ? starts.reduce((found, t, i) => (time >= t ? i : found), -1) : -1;
@@ -150,7 +158,7 @@ export default function LectureBoard({ board, videoRef, heading }: Props) {
           <span className="text-xs text-slate-300 font-mono truncate">{fileName(step)}</span>
           <span className="ml-auto text-[10px] uppercase tracking-wide text-slate-500">{step.language}</span>
         </div>
-        <pre className="flex-1 min-h-0 overflow-auto p-3 text-[13px] leading-relaxed font-mono text-slate-100">
+        <pre className={`flex-1 min-h-0 overflow-auto p-3 leading-relaxed font-mono text-slate-100 ${large ? 'text-[13px] sm:text-[15px] lg:text-base' : 'text-[13px]'}`}>
           {lines.map((line, n) => (
             <div key={n} className="flex">
               <span className="select-none w-7 shrink-0 text-right pr-3 text-slate-600">{n + 1}</span>
@@ -164,7 +172,7 @@ export default function LectureBoard({ board, videoRef, heading }: Props) {
         {step.output && (
           <div className={`border-t border-white/10 bg-black/70 transition-opacity duration-300 ${showOutput ? 'opacity-100' : 'opacity-0'}`}>
             <p className="flex items-center gap-1.5 px-3 pt-2 text-[10px] uppercase tracking-wide text-slate-500"><Terminal className="w-3 h-3" /> Output</p>
-            <pre className="px-3 pb-3 pt-1 text-[12px] leading-snug font-mono text-emerald-300 whitespace-pre-wrap max-h-32 overflow-auto">{step.output}</pre>
+            <pre className={`px-3 pb-3 pt-1 leading-snug font-mono text-emerald-300 whitespace-pre-wrap overflow-auto ${large ? 'text-[12px] sm:text-sm max-h-40' : 'text-[12px] max-h-32'}`}>{step.output}</pre>
           </div>
         )}
       </div>
@@ -176,8 +184,8 @@ export default function LectureBoard({ board, videoRef, heading }: Props) {
     body = (
       <div className="h-full flex flex-col justify-center px-6 py-5">
         <p className="flex items-center gap-2 text-sky-300 text-xs uppercase tracking-widest"><Lightbulb className="w-3.5 h-3.5" /> Key points</p>
-        {step.title && <p className="mt-2 text-xl font-semibold text-white">{step.title}</p>}
-        <ul className="mt-4 space-y-2.5">
+        {step.title && <p className={`mt-2 font-semibold text-white ${large ? 'text-xl sm:text-2xl' : 'text-xl'}`}>{step.title}</p>}
+        <ul className={`mt-4 space-y-2.5 ${large ? 'sm:text-lg' : ''}`}>
           {points.map((p, n) => (
             <li key={n} className={`flex gap-2.5 text-slate-100 transition-all duration-500 ${n < visible ? 'opacity-100 translate-x-0' : 'opacity-0 -translate-x-2'}`}>
               <span className="mt-2 w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />{p}
