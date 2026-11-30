@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Code2, Film, Video, Loader2, CheckCircle2, AlertTriangle, UserRound, Upload, Download, Copy, Mic } from 'lucide-react';
-import { callLectureApi, MAX_LECTURE_PART_CHARS as MAX_PART_CHARS, lectureMinutes as minutesFor, scriptsAsText, downloadText, fileNameFrom, videoLength, isNarrated, savedLectureStyle, saveLectureStyle } from '../../lib/lectureApi';
-import type { LectureStyle } from '../../lib/lectureApi';
-import NarrationVoicePicker from './NarrationVoicePicker';
-import LectureStylePicker from './LectureStylePicker';
+import { X, Code2, Film, Video, Loader2, CheckCircle2, AlertTriangle, UserRound, Upload, Download, Copy } from 'lucide-react';
+import { callLectureApi, MAX_LECTURE_PART_CHARS as MAX_PART_CHARS, lectureMinutes as minutesFor, scriptsAsText, downloadText, fileNameFrom, videoLength } from '../../lib/lectureApi';
 import { resumableUpload } from '../../lib/resumableUpload';
 import { supabase } from '../../lib/supabase';
 import ComposeLectureModal from '../course/ComposeLectureModal';
@@ -25,11 +22,7 @@ const POLL_MS = 15000;
 export default function LectureVideoModal({ sectionId, sectionTitle, onClose, onLessonAdded }: Props) {
   const [parts, setParts] = useState<Part[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<'' | 'draft' | 'save' | 'render' | 'discard' | 'board' | 'upload' | 'narrate'>('');
-  // Voice over the live board (ElevenLabs, cheaper) or a presenter video (HeyGen)
-  const [style, setStyle] = useState<LectureStyle>(savedLectureStyle);
-  const [narrationVoice, setNarrationVoice] = useState('');
-  const pickStyle = (next: LectureStyle) => { setStyle(next); saveLectureStyle(next); };
+  const [busy, setBusy] = useState<'' | 'draft' | 'save' | 'render' | 'discard' | 'board' | 'upload'>('');
   const [error, setError] = useState('');
   const [edits, setEdits] = useState<Record<string, string>>({});
   const [avatarId, setAvatarId] = useState('');
@@ -218,16 +211,6 @@ export default function LectureVideoModal({ sectionId, sectionTitle, onClose, on
     return callLectureApi<{ parts: Part[] }>('render', { section_id: sectionId, avatar_id: avatarId, voice_id: voiceId });
   });
 
-  const handleNarrate = () => run('narrate', async () => {
-    // Save any edits first so the voice reads exactly what is on screen
-    for (const p of drafts) {
-      if (edits[p.id] !== undefined && edits[p.id] !== p.script) {
-        await callLectureApi('save_script', { id: p.id, script: edits[p.id] });
-      }
-    }
-    return callLectureApi<{ parts: Part[] }>('narrate', { section_id: sectionId, voice_id: narrationVoice });
-  });
-
   const totalMinutes = drafts.reduce((sum, p) => sum + minutesFor(scriptOf(p).length), 0);
 
   return (
@@ -293,7 +276,7 @@ export default function LectureVideoModal({ sectionId, sectionTitle, onClose, on
                     <p className="text-sm font-semibold text-slate-800 truncate">{p.title}</p>
                     <p className="text-xs text-slate-500">
                       {p.status === 'ready'
-                        ? `${isNarrated(p) ? 'Narrated over the live board and added' : 'Ready and added'} to the module as a lesson${p.duration_seconds ? ` (${Math.max(1, Math.round(p.duration_seconds / 60))} min)` : ''}.`
+                        ? `Ready and added to the module as a lesson${p.duration_seconds ? ` (${Math.max(1, Math.round(p.duration_seconds / 60))} min)` : ''}.`
                         : p.status === 'saving'
                           ? 'Video finished. Saving it to your course…'
                           : 'The presenter video is being made. Longer parts can take 30 minutes or more; you can close this window and come back.'}
@@ -334,8 +317,7 @@ export default function LectureVideoModal({ sectionId, sectionTitle, onClose, on
                   </button>
                 </div>
                 {notice && <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5">{notice}</p>}
-                {/* A narrated part already has the board as its picture */}
-                {parts.filter(p => p.status === 'ready' && p.lesson_id && p.storage_path && p.board?.steps?.length && !isNarrated(p)).map(p => {
+                {parts.filter(p => p.status === 'ready' && p.lesson_id && p.storage_path && p.board?.steps?.length).map(p => {
                   const inside = embedded.has(p.lesson_id as string);
                   return (
                     <div key={p.id} className="flex items-center gap-2 flex-wrap bg-slate-50 rounded-lg px-3 py-2">
@@ -421,7 +403,7 @@ export default function LectureVideoModal({ sectionId, sectionTitle, onClose, on
                 <>
                   <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-800 flex gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>Read the script and correct anything inaccurate before making the lecture. The voice says exactly what is written here, and the voice or video service charges by length.</span>
+                    <span>Read the script and correct anything inaccurate before making the video. The presenter says exactly what is written here, and each video is charged by the minute.</span>
                   </div>
 
                   {drafts.map(p => {
@@ -450,17 +432,12 @@ export default function LectureVideoModal({ sectionId, sectionTitle, onClose, on
                     );
                   })}
 
-                  {/* How the lecture is presented, then its voice (and presenter) */}
-                  <LectureStylePicker value={style} onChange={pickStyle} />
-                  {style === 'voice' ? (
-                    <NarrationVoicePicker voiceId={narrationVoice} onChange={setNarrationVoice} />
-                  ) : (
-                    <LecturePresenterPicker
-                      avatarId={avatarId}
-                      voiceId={voiceId}
-                      onChange={v => { setAvatarId(v.avatarId); setVoiceId(v.voiceId); }}
-                    />
-                  )}
+                  {/* Presenter and voice */}
+                  <LecturePresenterPicker
+                    avatarId={avatarId}
+                    voiceId={voiceId}
+                    onChange={v => { setAvatarId(v.avatarId); setVoiceId(v.voiceId); }}
+                  />
                 </>
               )}
             </>
@@ -489,16 +466,7 @@ export default function LectureVideoModal({ sectionId, sectionTitle, onClose, on
                 </button>
               )}
             </div>
-            {hasDrafts && style === 'voice' ? (
-              <button
-                onClick={handleNarrate}
-                disabled={!!busy || tooLong || !narrationVoice}
-                className="flex items-center gap-2 px-5 py-2.5 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white text-sm font-bold rounded-xl transition-colors"
-              >
-                {busy === 'narrate' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mic className="w-4 h-4" />}
-                {busy === 'narrate' ? 'Recording the narration…' : `Make narrated lecture (about ${totalMinutes} min)`}
-              </button>
-            ) : hasDrafts ? (
+            {hasDrafts ? (
               <button
                 onClick={handleRender}
                 disabled={!!busy || tooLong || !avatarId || !voiceId}

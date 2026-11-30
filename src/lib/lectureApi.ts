@@ -16,26 +16,6 @@ export interface LecturePart {
   storage_path?: string | null;
   /** The live board shown beside the video (code typed, output, key points) */
   board?: { total_words: number; steps: Array<{ kind: string; title?: string; code?: string; points?: string[] }> } | null;
-  /** A narrated part: an ElevenLabs voice reads the script over the live board */
-  narration?: { path: string; duration: number; voice_id?: string } | null;
-}
-
-/** The part plays a narration (voice over the live board) rather than a presenter video. */
-export const isNarrated = (p: Pick<LecturePart, 'storage_path'>) => /\.(mp3|m4a|wav|ogg)$/i.test(p.storage_path ?? '');
-
-export interface NarrationVoice {
-  id: string; name: string; category: string | null; gender: string | null; accent: string | null;
-  description: string | null; preview_url: string | null;
-}
-
-/** How a lecture is presented: a HeyGen presenter video, or an ElevenLabs voice over the live board. */
-export type LectureStyle = 'presenter' | 'voice';
-const STYLE_KEY = 'maximus.lectureStyle';
-export function savedLectureStyle(): LectureStyle {
-  try { return localStorage.getItem(STYLE_KEY) === 'presenter' ? 'presenter' : 'voice'; } catch { return 'voice'; }
-}
-export function saveLectureStyle(style: LectureStyle) {
-  try { localStorage.setItem(STYLE_KEY, style); } catch { /* not available */ }
 }
 
 export interface AvatarOption { id: string; name: string; gender: string | null; preview_image_url: string | null; default_voice_id: string | null }

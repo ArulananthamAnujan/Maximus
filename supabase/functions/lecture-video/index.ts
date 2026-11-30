@@ -40,13 +40,6 @@ const VOICE_SPEED = Math.min(1.5, Math.max(0.5, Number(Deno.env.get("LECTURE_VOI
 const SCRIPT_TOKEN_COST = 5;
 const VIDEO_BUCKET = "course-videos";
 const STALE_SAVING_MS = 10 * 60 * 1000;
-// Narrated lectures: an ElevenLabs voice reads the script over the live board (no presenter video)
-const ELEVEN_BASE = "https://api.elevenlabs.io";
-const NARRATION_MODEL = Deno.env.get("ELEVENLABS_MODEL") || "eleven_multilingual_v2";
-// A touch slower than normal, like the presenter videos
-const NARRATION_SPEED = Math.min(1.2, Math.max(0.7, Number(Deno.env.get("ELEVENLABS_SPEED") ?? "0.95") || 0.95));
-const NARRATION_TOKENS_PER_PART = Math.max(0, parseInt(Deno.env.get("LECTURE_NARRATION_TOKENS_PER_PART") ?? "10", 10) || 0);
-
 // Marks the lessons this function makes (used to find leftovers from an earlier version)
 const LECTURE_LESSON_DESCRIPTION = "Lecture presented by an AI-generated avatar, based on this module's lessons.";
 
@@ -367,7 +360,7 @@ export function fitPartsToVideos(parts: string[], maxParts = MAX_PARTS_ALLOWED):
 // ─── Actions ────────────────────────────────────────────────────────────────
 
 const BASE_FIELDS = "id, section_id, course_id, part_index, part_count, title, script, status, avatar_id, voice_id, lesson_id, storage_path, duration_seconds, error_message, updated_at";
-const ROW_FIELDS = `${BASE_FIELDS}, board, narration`;
+const ROW_FIELDS = `${BASE_FIELDS}, board`;
 
 const SETUP_MESSAGE = "Lecture videos are not set up in the database yet. An administrator needs to run database update 055 (lecture videos) in Supabase, then try again.";
 
@@ -381,10 +374,6 @@ function isMissingSchema(error: { code?: string; message?: string } | null | und
 /** Lecture rows with their boards; without the boards if database update 059 has not been run yet. */
 async function selectRows(admin: Admin, column: "section_id" | "course_id", id: string) {
   let { data, error } = await admin.from("lecture_videos").select(ROW_FIELDS).eq(column, id).order("part_index");
-  // Without database update 061 (narration) or 059 (boards), read what there is
-  if (error && /narration/i.test(String(error.message ?? ""))) {
-    ({ data, error } = await admin.from("lecture_videos").select(`${BASE_FIELDS}, board`).eq(column, id).order("part_index"));
-  }
   if (error && /board/i.test(String(error.message ?? ""))) {
     ({ data, error } = await admin.from("lecture_videos").select(BASE_FIELDS).eq(column, id).order("part_index"));
   }
@@ -586,20 +575,11 @@ async function writeBoard(courseTitle: string, sectionTitle: string, script: str
   }
 }
 
-/** Word start times kept with a narrated part (empty for presenter videos). */
-const wordTimesOf = (row: { narration?: unknown }) =>
-  ((row.narration as { word_times?: number[] } | null)?.word_times ?? []) as number[];
-
-/**
- * Shows the board on the lecture's lesson, once the video has become a lesson. A narrated
- * part knows when each word is spoken, so its steps get their exact times.
- */
-async function publishBoard(admin: Admin, row: { lesson_id?: string | null; course_id: string; status?: string; narration?: unknown }, board: Board | null) {
+/** Shows the board on the lecture's lesson, once the video has become a lesson. */
+async function publishBoard(admin: Admin, row: { lesson_id?: string | null; course_id: string; status?: string }, board: Board | null) {
   if (!board || !row.lesson_id) return;
-  const wordTimes = wordTimesOf(row);
-  const shown = wordTimes.length ? { ...board, times: board.steps.map((st) => wordTimes[st.at] ?? null) } : board;
   const { error } = await admin.from("lesson_boards").upsert({
-    lesson_id: row.lesson_id, course_id: row.course_id, board: shown, updated_at: new Date().toISOString(),
+    lesson_id: row.lesson_id, course_id: row.course_id, board, updated_at: new Date().toISOString(),
   });
   if (error) console.error("board publish failed:", error.code, error.message);
 }
@@ -710,166 +690,6 @@ async function actionDraft(admin: Admin, userId: string, sectionId: string) {
     console.error("draft insert failed:", error.code, error.message);
     if (isMissingSchema(error)) throw new UserError(SETUP_MESSAGE, 503);
     throw new UserError(`Could not save the script (database error ${error.code ?? "unknown"}). Please try again.`, 500);
-  }
-  return { parts: await listRows(admin, sectionId) };
-}
-
-// ─── Narrated lectures (ElevenLabs voice over the live board) ───────────────
-
-function elevenKey(): string {
-  const key = Deno.env.get("ELEVENLABS_API_KEY");
-  if (!key) throw new UserError("Narrated lectures are not set up yet. An administrator needs to add the ELEVENLABS_API_KEY secret in Supabase.", 503);
-  return key;
-}
-
-async function eleven(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
-  let res: Response;
-  try {
-    res = await fetch(`${ELEVEN_BASE}${path}`, {
-      ...init,
-      headers: { "xi-api-key": elevenKey(), "Content-Type": "application/json", ...(init.headers ?? {}) },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (err) {
-    if (err instanceof UserError) throw err;
-    throw new UserError("The voice service took too long to answer. Please try again.", 504);
-  }
-  if (res.ok) return res;
-  const text = (await res.text()).slice(0, 500);
-  console.error("ElevenLabs error", res.status, text);
-  let detail = "";
-  try {
-    const body = JSON.parse(text) as { detail?: unknown };
-    const d = body.detail as { message?: string; status?: string } | string | Array<{ msg?: string }> | undefined;
-    detail = typeof d === "string" ? d : Array.isArray(d) ? String(d[0]?.msg ?? "") : String(d?.message ?? d?.status ?? "");
-  } catch { /* not JSON */ }
-  if (res.status === 401 || /invalid_api_key|api key/i.test(text)) {
-    throw new UserError("The ElevenLabs API key is not valid. Check the ELEVENLABS_API_KEY secret in Supabase.", 503);
-  }
-  if (res.status === 402 || /quota|credits|insufficient|limit_exceeded/i.test(text)) {
-    throw new UserError("Your ElevenLabs account is out of credits for this narration. Add credits or upgrade your ElevenLabs plan, then try again.", 402);
-  }
-  if (res.status === 429) throw new UserError("The voice service is busy right now. Please try again in a minute.", 503);
-  if (res.status === 404 || /voice_not_found|voice.*not found/i.test(text)) {
-    throw new UserError("That ElevenLabs voice is not available to your account. Choose another voice.", 400);
-  }
-  throw new UserError(`The voice service could not record the narration${detail ? ` (${detail.slice(0, 160)})` : ""}. Please try again.`, 502);
-}
-
-/** The voices in the teacher's ElevenLabs account (their own and the standard ones). */
-async function actionNarrationVoices() {
-  if (!Deno.env.get("ELEVENLABS_API_KEY")) return { configured: false, voices: [] };
-  const res = await eleven("/v2/voices?page_size=100&sort=name&sort_direction=asc", { method: "GET" }, 20_000);
-  const data = await res.json() as { voices?: Array<Record<string, unknown>> };
-  return {
-    configured: true,
-    voices: (data.voices ?? []).map((v) => {
-      const labels = (v.labels ?? {}) as Record<string, string>;
-      return {
-        id: String(v.voice_id), name: String(v.name ?? "Voice"), category: (v.category as string) ?? null,
-        gender: labels.gender ?? null, accent: labels.accent ?? null,
-        description: labels.description ?? labels.descriptive ?? (v.description as string) ?? null,
-        preview_url: (v.preview_url as string) ?? null,
-      };
-    }),
-  };
-}
-
-interface Alignment { characters: string[]; character_start_times_seconds: number[]; character_end_times_seconds: number[] }
-
-/**
- * When each word of the script is spoken, in the board's word numbering (runs of letters and
- * digits). The voice service times every character of the text it was given.
- */
-export function wordStartTimes(script: string, alignment: Alignment | null): number[] {
-  const starts = alignment?.character_start_times_seconds ?? [];
-  if (!starts.length) return [];
-  const exact = alignment!.characters.length === script.length;
-  const ratio = starts.length / Math.max(1, script.length);
-  const at = (offset: number) => starts[exact ? offset : Math.min(starts.length - 1, Math.floor(offset * ratio))] ?? 0;
-  const times: number[] = [];
-  for (const m of script.matchAll(/[a-z0-9]+/gi)) times.push(Math.round(at(m.index ?? 0) * 100) / 100);
-  return times;
-}
-
-function base64ToBytes(b64: string): Uint8Array<ArrayBuffer> {
-  const bin = atob(b64);
-  const out = new Uint8Array(new ArrayBuffer(bin.length));
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-/** Records one part with the chosen voice and keeps the MP3 in course storage. */
-async function recordNarration(row: { id: string; course_id: string; script: string }, voiceId: string) {
-  const res = await eleven(`/v1/text-to-speech/${encodeURIComponent(voiceId)}/with-timestamps?output_format=mp3_44100_128`, {
-    method: "POST",
-    body: JSON.stringify({
-      text: row.script,
-      model_id: NARRATION_MODEL,
-      voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed: NARRATION_SPEED },
-    }),
-  }, 120_000);
-  const data = await res.json() as { audio_base64?: string; alignment?: Alignment | null; normalized_alignment?: Alignment | null };
-  if (!data.audio_base64) throw new UserError("The voice service returned no audio. Please try again.", 502);
-  const audio = base64ToBytes(data.audio_base64);
-  const alignment = data.alignment ?? null;
-  const ends = (alignment ?? data.normalized_alignment)?.character_end_times_seconds ?? [];
-  // Length from the timings, or from the size at 128 kbps
-  const duration = ends.length ? ends[ends.length - 1] : (audio.length * 8) / 128_000;
-
-  const path = `${row.course_id}/lecture-${row.id}-voice-${Date.now()}.mp3`;
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const upload = await fetch(`${Deno.env.get("SUPABASE_URL")}/storage/v1/object/${VIDEO_BUCKET}/${path}`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${serviceKey}`, apikey: serviceKey, "Content-Type": "audio/mpeg", "x-upsert": "true" },
-    body: audio,
-  });
-  if (!upload.ok) {
-    const text = (await upload.text()).slice(0, 200);
-    console.error("narration upload failed:", upload.status, text);
-    throw new UserError(/mime|type/i.test(text)
-      ? "Course storage does not accept audio yet. An administrator needs to run database update 061 (narrated lectures)."
-      : "Could not save the narration to course storage. Please try again.", 500);
-  }
-  return { path, duration: Math.round(duration * 10) / 10, wordTimes: wordStartTimes(row.script, alignment) };
-}
-
-/**
- * Narrates every approved script of the module with an ElevenLabs voice. Each part becomes
- * a lesson that plays the voice while the live board shows the code and key points.
- */
-async function actionNarrate(admin: Admin, userId: string, sectionId: string, voiceId: string) {
-  const { orgId } = await loadSectionForStaff(admin, userId, sectionId);
-  if (!voiceId) throw new UserError("Choose a voice for the narration.");
-  elevenKey();
-  const rows = (await listRows(admin, sectionId)).filter((r: { status: string }) => r.status === "draft" || r.status === "failed");
-  if (rows.length === 0) throw new UserError("There is no approved script waiting to be narrated.");
-  await ensureOrgBalance(admin, orgId, NARRATION_TOKENS_PER_PART * rows.length);
-
-  // Recording is the slow step, so the parts are recorded side by side
-  const recorded = await Promise.allSettled(rows.map((row: { id: string; course_id: string; script: string }) => recordNarration(row, voiceId)));
-  // Lessons are added one at a time, so the module is put in order once each is there
-  let done = 0;
-  for (const [i, result] of recorded.entries()) {
-    if (result.status !== "fulfilled") continue;
-    const row = rows[i];
-    const narration = { path: result.value.path, duration: result.value.duration, voice_id: voiceId, model: NARRATION_MODEL, word_times: result.value.wordTimes };
-    const { error } = await admin.from("lecture_videos").update({ narration, error_message: null }).eq("id", row.id);
-    if (error) {
-      console.error("narration save failed:", error.code, error.message);
-      throw new UserError(isMissingSchema(error)
-        ? "Narrated lectures are not set up in the database yet. An administrator needs to run database update 061 (narrated lectures)."
-        : "Could not save the narration. Please try again.", isMissingSchema(error) ? 503 : 500);
-    }
-    await linkLectureLesson(admin, row, result.value.path, Math.max(1, Math.round(result.value.duration)));
-    await chargeOrgTokens(admin, orgId, userId, "lecture_narration", NARRATION_TOKENS_PER_PART).catch(() => {});
-    done += 1;
-  }
-  const failed = recorded.find((r): r is PromiseRejectedResult => r.status === "rejected");
-  if (failed) {
-    const reason = failed.reason instanceof UserError ? failed.reason.message : "The voice service could not record the narration. Please try again.";
-    throw new UserError(done > 0 ? `${reason} (${done} of ${recorded.length} parts are narrated now.)` : reason,
-      failed.reason instanceof UserError ? failed.reason.status : 502);
   }
   return { parts: await listRows(admin, sectionId) };
 }
@@ -1115,15 +935,10 @@ async function linkLectureLesson(admin: Admin, row: Record<string, unknown>, pat
 
   // A board made from the script before the video was finished goes onto the new lesson. Without
   // one, a board from the lesson's earlier video (beside it, or recorded into it) no longer fits.
-  let { data: withBoard, error: boardError } = await admin.from("lecture_videos").select("board, narration").eq("id", row.id).maybeSingle();
-  if (boardError && /narration/i.test(String(boardError.message ?? ""))) {
-    ({ data: withBoard, error: boardError } = await admin.from("lecture_videos").select("board").eq("id", row.id).maybeSingle());
-  }
+  const { data: withBoard, error: boardError } = await admin.from("lecture_videos").select("board").eq("id", row.id).maybeSingle();
   if (!boardError) {
     const board = (withBoard?.board ?? null) as Board | null;
-    // A presenter video replacing a narration no longer has the narration's timings
-    const narration = path === (withBoard as { narration?: { path?: string } } | null)?.narration?.path ? (withBoard as { narration?: unknown }).narration : null;
-    if (board?.steps?.length) await publishBoard(admin, { lesson_id: lessonId, course_id: String(row.course_id), narration }, board);
+    if (board?.steps?.length) await publishBoard(admin, { lesson_id: lessonId, course_id: String(row.course_id) }, board);
     else await admin.from("lesson_boards").delete().eq("lesson_id", lessonId);
   }
 
@@ -1287,8 +1102,6 @@ Deno.serve(async (req: Request) => {
       case "draft": return json(await actionDraft(admin, user.id, body.section_id));
       case "save_script": return json(await actionSaveScript(admin, user.id, body.id, body.script));
       case "attach": return json(await actionAttach(admin, user.id, body.id, body.storage_path, body.duration_seconds));
-      case "narration_voices": return json(await actionNarrationVoices());
-      case "narrate": return json(await actionNarrate(admin, user.id, body.section_id, String(body.voice_id ?? "")));
       case "render": return json(await actionRender(admin, user.id, body.section_id, body.avatar_id, body.voice_id));
       case "sync": return json(await actionSync(admin, user.id, body.section_id));
       case "discard": return json(await actionDiscard(admin, user.id, body.section_id));
