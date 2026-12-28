@@ -35,7 +35,7 @@ export default function CoursePreview() {
     if (!id) return;
     const fetchData = async () => {
       const [courseRes, sectionsRes, outline] = await Promise.all([
-        supabase.from('courses').select('*, teacher:profiles(full_name, avatar_url, bio)').eq('id', id).maybeSingle(),
+        supabase.from('courses').select('*, teacher:profiles!teacher_id(full_name, avatar_url, bio)').eq('id', id).maybeSingle(),
         supabase.from('sections').select('*, lessons(id,title,type,duration_minutes,is_preview,order_index)').eq('course_id', id).order('order_index'),
         // Lesson titles for everyone, without opening the lessons themselves (published courses)
         courseOutline(id).catch(() => null),

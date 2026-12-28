@@ -6,6 +6,7 @@ import { supabase } from '../../lib/supabase';
 import { useToast } from '../../contexts/ToastContext';
 import type { Quiz, QuizQuestion } from '../../types';
 import type { WsSection } from '../../lib/workspace';
+import { weekLabel } from '../../lib/weekLabel';
 
 const AIQuizGeneratorModal = lazy(() => import('../ai/AIQuizGeneratorModal'));
 
@@ -46,7 +47,7 @@ export default function QuizzesTab({ courseId, quizzes, sections, onChanged }: P
   const handleCreateQuiz = async (e: React.FormEvent) => {
     e.preventDefault();
     const timeLimitVal = quizForm.time_limit_minutes ? parseInt(quizForm.time_limit_minutes) : null;
-    const { error } = await supabase.from('quizzes').insert({
+    const { data: created, error } = await supabase.from('quizzes').insert({
       course_id: courseId,
       section_id: quizForm.section_id || null,
       title: quizForm.title,
@@ -57,10 +58,12 @@ export default function QuizzesTab({ courseId, quizzes, sections, onChanged }: P
       pass_mark: quizForm.pass_mark,
       max_attempts: quizForm.max_attempts,
       is_published: true,
-    });
+    }).select('id').single();
     if (!error) {
-      toast.success('Quiz created');
+      toast.success('Quiz created. Now add its questions.');
       setShowQuizCreate(false);
+      // Open the new quiz straight away, so its "Add question" button is in view
+      if (created?.id) setExpandedQuiz(created.id);
       setQuizForm({ title: '', description: '', time_limit_minutes: '', pass_mark: 70, max_attempts: 3, section_id: '' });
       fetchQuizzes();
     } else toast.error('Failed to create quiz');
@@ -400,7 +403,7 @@ export default function QuizzesTab({ courseId, quizzes, sections, onChanged }: P
                   <label htmlFor="quiz-week" className="block text-sm font-semibold text-slate-700 mb-1.5">Week</label>
                   <select id="quiz-week" value={quizForm.section_id} onChange={e => setQuizForm(f => ({ ...f, section_id: e.target.value }))} className="input-field">
                     <option value="">Not linked to a week (end-of-course quiz)</option>
-                    {sections.map((s, i) => <option key={s.id} value={s.id}>Week {i + 1}: {s.title}</option>)}
+                    {sections.map((s, i) => <option key={s.id} value={s.id}>{weekLabel(i, s.title)}</option>)}
                   </select>
                 </div>
               )}

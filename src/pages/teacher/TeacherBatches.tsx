@@ -12,6 +12,7 @@ import {
 } from '../../lib/batches';
 import type { TeachingBatch, BatchStudent } from '../../lib/batches';
 import type { WsAssignment } from '../../lib/workspace';
+import { hasOwnNumber, weekLabel } from '../../lib/weekLabel';
 
 interface Week { id: string; title: string; order_index: number; release_at: string | null }
 interface Material { id: string; title: string; type: string; content: string | null; url: string | null; section_id: string; created_by: string | null }
@@ -103,7 +104,7 @@ function BatchDetail({ batch, myBatches, me }: { batch: TeachingBatch; myBatches
   }, [batch.course_id, batch.id, loadMaterials]);
 
   const dates = useMemo(() => batchWeekDates(weeks, courseStart, batch.start_date), [weeks, courseStart, batch.start_date]);
-  const weekTitle = useMemo(() => new Map(weeks.map((w, i) => [w.id, `Week ${i + 1}: ${w.title}`])), [weeks]);
+  const weekTitle = useMemo(() => new Map(weeks.map((w, i) => [w.id, weekLabel(i, w.title)])), [weeks]);
   // Due dates move with the batch the same way its weeks do
   const anchor = useMemo(() => courseStart ? Date.parse(`${courseStart}T00:00:00Z`)
     : weeks.some(w => w.release_at) ? Math.min(...weeks.filter(w => w.release_at).map(w => Date.parse(w.release_at as string))) : null, [courseStart, weeks]);
@@ -159,7 +160,7 @@ function BatchDetail({ batch, myBatches, me }: { batch: TeachingBatch; myBatches
             return (
               <div key={w.id} className="flex items-center gap-3 px-4 py-3">
                 <span className={`w-2 h-2 rounded-full shrink-0 ${open ? 'bg-emerald-500' : 'bg-slate-300'}`} aria-hidden />
-                <p className="flex-1 min-w-0 text-sm text-slate-800 dark:text-slate-100 truncate"><span className="text-slate-400">Week {i + 1}</span> · {w.title}</p>
+                <p className="flex-1 min-w-0 text-sm text-slate-800 dark:text-slate-100 truncate">{hasOwnNumber(w.title) ? w.title : <><span className="text-slate-400">Week {i + 1}</span> · {w.title}</>}</p>
                 <p className={`text-sm shrink-0 ${open ? 'text-emerald-700' : 'text-slate-500'}`}>{open ? (d ? `Opened ${dateLabel(d)}` : 'Open now') : `Opens ${dateLabel(d)}`}</p>
               </div>
             );
@@ -317,7 +318,7 @@ function MaterialEditor({ material, courseId, weeks, batches, defaultBatch, onCl
           <div>
             <label htmlFor="m-week" className="block text-sm font-medium text-slate-700 dark:text-slate-200 mb-1">Week</label>
             <select id="m-week" value={section} onChange={e => setSection(e.target.value)} className="input-field">
-              {weeks.map((w, i) => <option key={w.id} value={w.id}>Week {i + 1}: {w.title}</option>)}
+              {weeks.map((w, i) => <option key={w.id} value={w.id}>{weekLabel(i, w.title)}</option>)}
             </select>
           </div>
           <div>

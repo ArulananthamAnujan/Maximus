@@ -31,7 +31,7 @@ export default function AdminCourses() {
 
   const fetchData = async () => {
     const [coursesRes, teachersRes] = await Promise.all([
-      supabase.from('courses').select('*, teacher:profiles(full_name)').ilike('title', `%${debouncedSearch}%`).order('created_at', { ascending: false }),
+      supabase.from('courses').select('*, teacher:profiles!teacher_id(full_name)').ilike('title', `%${debouncedSearch}%`).order('created_at', { ascending: false }),
       supabase.from('profiles').select('*').eq('role', 'teacher'),
     ]);
     if (coursesRes.data) setCourses(coursesRes.data as Course[]);
@@ -158,16 +158,16 @@ export default function AdminCourses() {
                         <Link to={`/admin/builder?courseId=${course.id}`} className="p-1.5 rounded-lg text-teal-500 hover:bg-teal-50 dark:hover:bg-teal-900/20 transition-colors" title="Build curriculum & quizzes">
                           <Layers className="w-4 h-4" />
                         </Link>
-                        <button onClick={() => handleTogglePublish(course)} className={`p-1.5 rounded-lg transition-colors ${course.is_published ? 'text-yellow-500 hover:bg-yellow-50 dark:hover:bg-yellow-900/20' : 'text-green-500 hover:bg-green-50 dark:hover:bg-green-900/20'}`} title={course.is_published ? 'Unpublish' : 'Publish'}>
+                        <button onClick={() => handleTogglePublish(course)} className={`p-1.5 rounded-lg transition-colors ${course.is_published ? 'text-yellow-500 hover:bg-yellow-50 dark:hover:bg-yellow-900/20' : 'text-green-500 hover:bg-green-50 dark:hover:bg-green-900/20'}`} title={course.is_published ? 'Unpublish' : 'Publish'} aria-label={`${course.is_published ? 'Unpublish' : 'Publish'} ${course.title}`}>
                           <Eye className="w-4 h-4" />
                         </button>
-                        <button onClick={() => handleArchive(course)} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 dark:hover:bg-navy-700 transition-colors" title="Archive">
+                        <button onClick={() => handleArchive(course)} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 dark:hover:bg-navy-700 transition-colors" title="Archive" aria-label={`Archive ${course.title}`}>
                           <Archive className="w-4 h-4" />
                         </button>
-                        <button onClick={() => openEdit(course)} className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors">
+                        <button onClick={() => openEdit(course)} title="Edit" aria-label={`Edit ${course.title}`} className="p-1.5 rounded-lg text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-900/20 transition-colors">
                           <Edit className="w-4 h-4" />
                         </button>
-                        <button onClick={() => setDeleteTarget(course)} className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors">
+                        <button onClick={() => setDeleteTarget(course)} title="Delete" aria-label={`Delete ${course.title}`} className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>

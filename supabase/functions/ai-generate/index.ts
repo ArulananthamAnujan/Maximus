@@ -850,6 +850,11 @@ function getMaxTokens(task: string, input: Record<string, unknown> = {}): number
 
 // ─── Anthropic call ──────────────────────────────────────────────────────────
 
+// The Anthropic account has no credit left: every AI request fails until an admin tops it up.
+// Say so plainly instead of "please try again", which can never work.
+const OUT_OF_CREDIT_MESSAGE = "AI features are paused because the school's AI account (Anthropic) has run out of credit. Nothing was charged. An administrator needs to add credit, then try again.";
+const isOutOfCredit = (err: unknown) => err instanceof Error && /credit balance is too low|purchase credits/i.test(err.message);
+
 class AIUpstreamError extends Error {
   status: number;
   constructor(status: number, detail: string) {
@@ -1665,7 +1670,10 @@ Deno.serve(async (req: Request) => {
         success: false,
         error_message: detail.slice(0, 500),
       });
-      const userMessage = truncated
+      const outOfCredit = !truncated && isOutOfCredit(lastUpstreamError);
+      const userMessage = outOfCredit
+        ? OUT_OF_CREDIT_MESSAGE
+        : truncated
         ? 'That request is too large to generate in one go. Please ask for less at a time (for example fewer lessons or questions) and try again. You were not charged.'
         : timedOut
           ? 'The AI took too long to respond. Nothing was charged. Please try again, or ask for a smaller amount at a time.'
@@ -1673,7 +1681,7 @@ Deno.serve(async (req: Request) => {
             ? 'The AI service is busy right now. Nothing was charged. Please try again in a minute.'
             : 'AI generation failed. Nothing was charged. Please try again.';
       return new Response(JSON.stringify({ error: userMessage }), {
-        status: truncated ? 422 : timedOut ? 504 : busy ? 503 : 502,
+        status: outOfCredit ? 503 : truncated ? 422 : timedOut ? 504 : busy ? 503 : 502,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -1778,8 +1786,8 @@ Deno.serve(async (req: Request) => {
     }
 
     // Technical details stay in the logs; users get a plain message.
-    return new Response(JSON.stringify({ error: 'AI generation failed. Nothing was charged. Please try again.' }), {
-      status: 500,
+    return new Response(JSON.stringify({ error: isOutOfCredit(err) ? OUT_OF_CREDIT_MESSAGE : 'AI generation failed. Nothing was charged. Please try again.' }), {
+      status: isOutOfCredit(err) ? 503 : 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   }

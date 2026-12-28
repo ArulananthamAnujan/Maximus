@@ -90,7 +90,7 @@ export default function Home() {
   useEffect(() => {
     supabase
       .from('courses')
-      .select('*, teacher:profiles(full_name)')
+      .select('*, teacher:profiles!teacher_id(full_name)')
       .eq('is_published', true)
       .eq('is_archived', false)
       .order('total_students', { ascending: false })

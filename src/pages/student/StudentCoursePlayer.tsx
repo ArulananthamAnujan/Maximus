@@ -22,6 +22,7 @@ import type { Course, Section, Lesson, Quiz, QuizAttempt } from '../../types';
 import type { Board } from '../../components/course/LectureBoard';
 import { myCourseSchedule, batchTiming } from '../../lib/batches';
 import type { CourseSchedule } from '../../lib/batches';
+import { weekLabel as weekHeading } from '../../lib/weekLabel';
 
 const FlashcardStudyModal = lazy(() => import('../../components/ai/FlashcardStudyModal'));
 const LectureBoard = lazy(() => import('../../components/course/LectureBoard'));
@@ -204,7 +205,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
     if (!courseId || !profile) return;
     const fetchData = async () => {
       const [courseRes, sectionsRes, quizRes, attemptRes, schedule] = await Promise.all([
-        supabase.from('courses').select('*, teacher:profiles(full_name, avatar_url)').eq('id', courseId).maybeSingle(),
+        supabase.from('courses').select('*, teacher:profiles!teacher_id(full_name, avatar_url)').eq('id', courseId).maybeSingle(),
         supabase.from('sections').select('*, lessons(*)').eq('course_id', courseId).order('order_index'),
         supabase.from('quizzes').select('*').eq('course_id', courseId).order('created_at'),
         supabase.from('quiz_attempts').select('*').eq('student_id', profile.id),
@@ -397,6 +398,11 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
   const allRequired = sections.flatMap(s => s.lessons.filter(l => l.is_required));
   const completedRequired = allRequired.filter(l => completedLessons.has(l.id)).length;
   const progress = allRequired.length > 0 ? Math.round((completedRequired / allRequired.length) * 100) : 0;
+  // When no week has opened yet, every lesson is hidden: say when the course opens instead of "0 / 0 lessons"
+  const nothingOpenYet = sections.length > 0 && sections.every(s => s.lessons.length === 0);
+  const firstOpening = nothingOpenYet
+    ? sections.map(opensOn).filter((d): d is string => !!d).sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0] ?? null
+    : null;
 
   const allLessons = sections.flatMap(s => s.lessons);
   const currentIndex = allLessons.findIndex(l => l.id === activeLesson?.id);
@@ -565,7 +571,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
         </div>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
-            <span>{completedRequired} / {allRequired.length} lessons</span>
+            <span>{firstOpening ? `Opens ${shortDate(firstOpening)}` : `${completedRequired} / ${allRequired.length} lessons`}</span>
             <span className="font-bold text-sky-600">{progress}%</span>
           </div>
           <div className="w-full h-1.5 bg-gray-200 dark:bg-navy-700 rounded-full overflow-hidden">
@@ -615,7 +621,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
                       : hasActiveLesson ? 'text-sky-700 dark:text-sky-400'
                       : 'text-gray-700 dark:text-gray-300'
                   }`}>
-                    Week {si + 1}: {section.title}
+                    {weekHeading(si, section.title)}
                   </p>
                   <p className="text-xs text-gray-400 mt-0.5">
                     {opens
@@ -902,7 +908,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
                         </div>
                         <div className="flex-1">
                           <p className="text-sm font-bold text-gray-800 dark:text-white">Study Flashcards</p>
-                          <p className="text-xs text-gray-400">{flashcards.length} cards for this lesson</p>
+                          <p className="text-xs text-gray-400">{flashcards.length} {flashcards.length === 1 ? 'card' : 'cards'} for this lesson</p>
                         </div>
                         <ChevronRight className="w-4 h-4 text-gray-300 group-hover:text-amber-500 transition-colors" />
                       </button>
@@ -1437,6 +1443,11 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
                   <>
                     <p className="text-gray-700 dark:text-gray-200 font-semibold">Your batch starts on {new Date(`${batch.start_date}T00:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
                     <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">You are in {batch.name}. The first week opens on that day.</p>
+                  </>
+                ) : firstOpening ? (
+                  <>
+                    <p className="text-gray-700 dark:text-gray-200 font-semibold">This course opens on {new Date(firstOpening).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+                    <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">The first week's lessons appear on that day.</p>
                   </>
                 ) : (
                   <p className="text-gray-500 dark:text-gray-400 font-medium">Select a lesson to begin</p>

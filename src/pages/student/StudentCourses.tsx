@@ -90,7 +90,7 @@ export default function StudentCourses() {
 
       let coursesQuery = supabase
         .from('courses')
-        .select('id,title,short_description,thumbnail_url,price,price_amount,is_free,is_paid,category,level,rating,duration_hours,total_lessons,total_students,stripe_payment_link,org_id,is_published,teacher:profiles(full_name)')
+        .select('id,title,short_description,thumbnail_url,price,price_amount,is_free,is_paid,category,level,rating,duration_hours,total_lessons,total_students,stripe_payment_link,org_id,is_published,teacher:profiles!teacher_id(full_name)')
         .eq('is_archived', false)
         .order('created_at', { ascending: false });
 

@@ -390,3 +390,16 @@ Decisions made while building the app (2026-12-28):
   dates and lesson list.
 - The public course page reads lesson titles from `course_outline` (lessons stay hidden by RLS),
   falling back to the old direct read.
+
+Found after release (2026-12-28, testing a mock course on the live site):
+- `batch_students` had foreign keys to `courses` and `profiles` with both columns in its primary key,
+  so the database API treated it as a many-to-many link between courses and profiles. Every
+  "course with its teacher" request (`teacher:profiles(...)`) then failed with PGRST201, which
+  emptied the public catalogue, the home page's featured courses, the course page, the student
+  course browser and the admin Courses page. Migration 063 points `batch_students.user_id` at
+  `auth.users` instead, and those six pages now name the link (`profiles!teacher_id`). Rule for new
+  tables: a table whose primary key holds a `course_id` and a `profiles` id creates this path, so
+  point the person column at `auth.users`.
+- `copy_course` copies `batch_limited`, but batches are not copied, so batch-only lessons and
+  assignments start hidden in the copy. That is deliberate (nothing meant for one old group reaches
+  the new term); the copy window now says how many and where to look.

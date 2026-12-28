@@ -50,6 +50,10 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+// The Anthropic account has no credit left: say so plainly instead of "please try again".
+const OUT_OF_CREDIT = /credit balance is too low|purchase credits/i;
+const OUT_OF_CREDIT_MESSAGE = "AI features are paused because the school's AI account (Anthropic) has run out of credit. An administrator needs to add credit, then try again.";
+
 class UserError extends Error {
   status: number;
   constructor(message: string, status = 400) {
@@ -258,9 +262,12 @@ Rules:
       throw new UserError("The AI took too long to write the script. Please try again.", 504);
     }
     if (!res.ok) {
-      console.error("Anthropic error", res.status, (await res.text()).slice(0, 300));
+      const body = (await res.text()).slice(0, 300);
+      console.error("Anthropic error", res.status, body);
       throw new UserError(
-        [429, 500, 502, 503, 529].includes(res.status)
+        OUT_OF_CREDIT.test(body)
+          ? OUT_OF_CREDIT_MESSAGE
+          : [429, 500, 502, 503, 529].includes(res.status)
           ? "The AI service is busy right now. Please try again in a minute."
           : "The AI could not write the script. Please try again.",
         503,
@@ -557,8 +564,11 @@ async function writeBoard(courseTitle: string, sectionTitle: string, script: str
       throw new UserError("The AI took too long to design the board. Please try again.", 504);
     }
     if (!res.ok) {
-      console.error("Anthropic error", res.status, (await res.text()).slice(0, 300));
-      throw new UserError([429, 500, 502, 503, 529].includes(res.status)
+      const body = (await res.text()).slice(0, 300);
+      console.error("Anthropic error", res.status, body);
+      throw new UserError(OUT_OF_CREDIT.test(body)
+        ? OUT_OF_CREDIT_MESSAGE
+        : [429, 500, 502, 503, 529].includes(res.status)
         ? "The AI service is busy right now. Please try again in a minute."
         : "The AI could not design the board. Please try again.", 503);
     }

@@ -7,6 +7,7 @@ import { loadCoursePlan, saveCoursePlan } from '../../lib/coursePlan';
 import type { CoursePlan } from '../../lib/coursePlan';
 import type { AICurriculumSection, CourseBrief, PlannerMessage, WebSource } from '../../lib/ai';
 import type { WsSection } from '../../lib/workspace';
+import { weekLabel } from '../../lib/weekLabel';
 
 interface Props {
   courseId: string;
@@ -322,7 +323,7 @@ export default function PlanWeeksModal({ courseId, courseTitle, sections, initia
                   <button type="button" onClick={() => setExpanded(expanded === si ? null : si)} className="w-full flex items-center gap-3 px-5 py-3.5 hover:bg-slate-50 text-left">
                     <div className="w-7 h-7 rounded-lg bg-sky-100 flex items-center justify-center shrink-0"><Layers className="w-3.5 h-3.5 text-sky-600" /></div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-slate-800 truncate">Week {sections.length + si + 1}: {sec.title}</p>
+                      <p className="text-sm font-semibold text-slate-800 truncate">{weekLabel(sections.length + si, sec.title)}</p>
                       <p className="text-xs text-slate-500">{sec.lessons?.length || 0} lessons · {sec.quiz?.questions?.length || 0} quiz questions · {sec.activities?.length || 0} activities</p>
                     </div>
                     {expanded === si ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}

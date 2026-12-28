@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { X, Copy, Loader2 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { formatDate } from '../../lib/workspace';
@@ -15,6 +15,26 @@ export default function CopyCourseModal({ course, onClose, onCopied }: Props) {
   const [start, setStart] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  // Lessons and assignments shown only to certain batches. Batches are not copied, so in the copy
+  // these start hidden from every student until the teacher chooses who can see them.
+  const [batchOnly, setBatchOnly] = useState({ lessons: 0, assignments: 0 });
+
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      supabase.from('lessons').select('id', { count: 'exact', head: true }).eq('course_id', course.id).eq('batch_limited', true),
+      supabase.from('assignments').select('id', { count: 'exact', head: true }).eq('course_id', course.id).eq('batch_limited', true),
+    ]).then(([l, a]) => {
+      // Before the batches update these columns do not exist: show no note then
+      if (live) setBatchOnly({ lessons: l.error ? 0 : l.count ?? 0, assignments: a.error ? 0 : a.count ?? 0 });
+    });
+    return () => { live = false; };
+  }, [course.id]);
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const batchOnlyText = [
+    batchOnly.lessons ? plural(batchOnly.lessons, 'lesson') : '',
+    batchOnly.assignments ? plural(batchOnly.assignments, 'assignment') : '',
+  ].filter(Boolean).join(' and ');
 
   const copy = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -62,8 +82,13 @@ export default function CopyCourseModal({ course, onClose, onCopied }: Props) {
           </div>
           <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3 space-y-1">
             <p><strong>Copied:</strong> weeks, lessons, notes, slides, teacher guides, activities, flashcards, quizzes, assignments and projects (with model answers), exams and finished lecture videos.</p>
-            <p><strong>Not copied:</strong> students, progress, submissions, marks, certificates and feedback. The copy starts as a draft.</p>
+            <p><strong>Not copied:</strong> students, batches, progress, submissions, marks, certificates and feedback. The copy starts as a draft.</p>
           </div>
+          {batchOnlyText && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
+              <strong>{batchOnlyText}</strong> {batchOnly.lessons + batchOnly.assignments === 1 ? 'is' : 'are'} shown only to certain batches. Batches are not copied, so in the copy {batchOnly.lessons + batchOnly.assignments === 1 ? 'it starts' : 'they start'} hidden from every student. Look for the <strong>Hidden</strong> label in the copy's weeks and choose who can see each one.
+            </p>
+          )}
           {error && <p role="alert" className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-xl px-4 py-2.5">{error}</p>}
         </div>
         <div className="flex justify-end gap-2 px-6 py-4 border-t border-slate-100">
