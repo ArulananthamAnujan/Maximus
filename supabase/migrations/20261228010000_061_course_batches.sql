@@ -94,12 +94,20 @@ DECLARE
   v_course uuid;
 BEGIN
   IF TG_TABLE_NAME = 'course_batches' THEN
+    IF NEW.course_id IS DISTINCT FROM OLD.course_id THEN
+      RAISE EXCEPTION 'A batch cannot be moved to another course';
+    END IF;
     NEW.updated_at := now();
     RETURN NEW;
   END IF;
   IF TG_TABLE_NAME = 'batch_teachers' THEN
-    IF NOT EXISTS (SELECT 1 FROM profiles WHERE id = NEW.teacher_id AND role = 'teacher') THEN
-      RAISE EXCEPTION 'Only teachers can be assigned to a batch';
+    IF NOT EXISTS (SELECT 1 FROM profiles WHERE id = NEW.teacher_id AND role = 'teacher' AND COALESCE(is_active, true)) THEN
+      RAISE EXCEPTION 'Only active teachers can be assigned to a batch';
+    END IF;
+    SELECT c.org_id INTO v_course FROM course_batches b JOIN courses c ON c.id = b.course_id WHERE b.id = NEW.batch_id;
+    IF v_course IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = v_course AND om.user_id = NEW.teacher_id) THEN
+      RAISE EXCEPTION 'Choose a teacher from this organisation';
     END IF;
     RETURN NEW;
   END IF;
@@ -251,8 +259,8 @@ RETURNS timestamptz LANGUAGE sql STABLE SECURITY DEFINER SET search_path = publi
   );
 $$;
 
--- When a section opens for a user (NULL = open now). See docs/batches.md §5.2.
-CREATE OR REPLACE FUNCTION public._section_opens_at(p_section uuid, p_user uuid)
+-- When a section opens for a batch that starts on p_start (NULL start = the course's own date)
+CREATE OR REPLACE FUNCTION public._opens_for_start(p_section uuid, p_start date)
 RETURNS timestamptz
 LANGUAGE plpgsql
 STABLE
@@ -263,7 +271,6 @@ DECLARE
   v_course   uuid;
   v_release  timestamptz;
   v_order    integer;
-  v_start    date;
   v_start_ts timestamptz;
   v_index    integer;
 BEGIN
@@ -271,14 +278,10 @@ BEGIN
     INTO v_course, v_release, v_order
     FROM sections s WHERE s.id = p_section;
   IF v_course IS NULL THEN RETURN NULL; END IF;
+  -- 1. No batch start: the course's own dates
+  IF p_start IS NULL THEN RETURN v_release; END IF;
 
-  SELECT b.start_date INTO v_start
-    FROM batch_students bs JOIN course_batches b ON b.id = bs.batch_id
-   WHERE bs.course_id = v_course AND bs.user_id = p_user;
-  -- 1. No batch, or a batch without a start date: the course's own dates
-  IF v_start IS NULL THEN RETURN v_release; END IF;
-
-  v_start_ts := (v_start::timestamp AT TIME ZONE 'UTC');
+  v_start_ts := (p_start::timestamp AT TIME ZONE 'UTC');
   -- 2. The course has a timetable: keep its spacing, measured from the batch start
   IF EXISTS (SELECT 1 FROM sections x WHERE x.course_id = v_course AND x.release_at IS NOT NULL) THEN
     IF v_release IS NULL THEN RETURN v_start_ts; END IF;
@@ -290,6 +293,39 @@ BEGIN
      AND (COALESCE(x.order_index, 0) < v_order OR (COALESCE(x.order_index, 0) = v_order AND x.id < p_section));
   RETURN v_start_ts + v_index * interval '7 days';
 END;
+$$;
+
+-- When a section opens for a user (NULL = open now). See docs/batches.md §5.2.
+CREATE OR REPLACE FUNCTION public._section_opens_at(p_section uuid, p_user uuid)
+RETURNS timestamptz
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT public._opens_for_start(
+    p_section,
+    (SELECT b.start_date FROM sections s
+       JOIN batch_students bs ON bs.course_id = s.course_id AND bs.user_id = p_user
+       JOIN course_batches b ON b.id = bs.batch_id
+      WHERE s.id = p_section)
+  );
+$$;
+
+-- A batch has finished a week after its last week opened
+CREATE OR REPLACE FUNCTION public._batch_finished(p_batch uuid)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT b.start_date IS NOT NULL
+     AND COALESCE(
+           (SELECT max(public._opens_for_start(s.id, b.start_date)) FROM sections s WHERE s.course_id = b.course_id),
+           (b.start_date::timestamp AT TIME ZONE 'UTC')
+         ) + interval '7 days' <= now()
+    FROM course_batches b WHERE b.id = p_batch;
 $$;
 
 -- Same parameter names as the live functions (CREATE OR REPLACE cannot rename them)
@@ -383,7 +419,7 @@ BEGIN
       SELECT jsonb_agg(jsonb_build_object('id', a.id, 'due_at', public._assignment_due_at(a.id, v_for)))
       FROM assignments a
       WHERE a.course_id = p_course AND COALESCE(a.is_published, false)
-        AND (v_staff OR public._assignment_visible(a.id, v_uid))), '[]'::jsonb)
+        AND (v_staff OR (has_course_access(p_course, v_uid) AND public._assignment_visible(a.id, v_uid)))), '[]'::jsonb)
   );
 END;
 $$;
@@ -400,7 +436,6 @@ SET search_path = public
 AS $$
 DECLARE
   v_batch uuid;
-  v_weeks integer;
 BEGIN
   IF p_course IS NULL OR p_user IS NULL THEN RETURN NULL; END IF;
   -- Staff never take places
@@ -414,15 +449,13 @@ BEGIN
   SELECT batch_id INTO v_batch FROM batch_students WHERE course_id = p_course AND user_id = p_user;
   IF v_batch IS NOT NULL THEN RETURN v_batch; END IF;
 
-  SELECT GREATEST(count(*), 1) INTO v_weeks FROM sections WHERE course_id = p_course;
   SELECT b.id INTO v_batch
     FROM course_batches b
     LEFT JOIN LATERAL (SELECT count(*) AS n FROM batch_students bs WHERE bs.batch_id = b.id) m ON true
    WHERE b.course_id = p_course
      AND b.is_open
      AND (b.capacity IS NULL OR m.n < b.capacity)
-     -- not finished
-     AND NOT (b.start_date IS NOT NULL AND b.start_date + v_weeks * 7 <= current_date)
+     AND NOT COALESCE(public._batch_finished(b.id), false)
    ORDER BY (b.start_date IS NOT NULL AND b.start_date < current_date),  -- not started yet first
             m.n,                                                          -- fewest students
             random()
@@ -694,6 +727,17 @@ AS $$
    WHERE public.teaches_batch(b.id);
 $$;
 
+-- A batch teacher's own material: they added it, it is batch-only, and every batch on it is theirs
+CREATE OR REPLACE FUNCTION public._owns_batch_lesson(p_lesson uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM lessons l
+    WHERE l.id = p_lesson AND l.created_by = auth.uid() AND l.batch_limited
+      AND EXISTS (SELECT 1 FROM lesson_batches lb WHERE lb.lesson_id = l.id)
+      AND NOT EXISTS (SELECT 1 FROM lesson_batches lb WHERE lb.lesson_id = l.id AND NOT public.teaches_batch(lb.batch_id))
+  );
+$$;
+
 -- Materials limited to batches: batch teachers add them for their own batches
 CREATE OR REPLACE FUNCTION public.save_batch_lesson(
   p_lesson uuid, p_course uuid, p_section uuid, p_title text, p_type text, p_content text,
@@ -744,8 +788,8 @@ BEGIN
 
   SELECT created_by INTO v_creator FROM lessons WHERE id = p_lesson AND course_id = p_course;
   IF NOT FOUND THEN RAISE EXCEPTION 'Material not found'; END IF;
-  IF NOT v_mgr AND v_creator IS DISTINCT FROM v_uid THEN
-    RAISE EXCEPTION 'You can only change materials you added.';
+  IF NOT v_mgr AND NOT public._owns_batch_lesson(p_lesson) THEN
+    RAISE EXCEPTION 'You can only change materials you added for your own batches.';
   END IF;
   UPDATE lessons
      SET section_id = p_section, title = btrim(p_title), type = p_type, lesson_type = p_type,
@@ -753,12 +797,7 @@ BEGIN
          url = CASE WHEN p_type = 'text' THEN '' ELSE v_url END,
          video_url = CASE WHEN p_type = 'video' THEN v_url ELSE '' END
    WHERE id = p_lesson;
-  IF v_mgr THEN
-    DELETE FROM lesson_batches WHERE lesson_id = p_lesson;
-  ELSE
-    -- A batch teacher changes only their own batches; batches others chose stay
-    DELETE FROM lesson_batches lb WHERE lb.lesson_id = p_lesson AND public.teaches_batch(lb.batch_id);
-  END IF;
+  DELETE FROM lesson_batches WHERE lesson_id = p_lesson;
   INSERT INTO lesson_batches (lesson_id, batch_id) SELECT p_lesson, b FROM unnest(p_batch_ids) b ON CONFLICT DO NOTHING;
   RETURN p_lesson;
 END;
@@ -777,8 +816,7 @@ DECLARE
 BEGIN
   SELECT course_id, created_by, batch_limited INTO v_course, v_creator, v_limited FROM lessons WHERE id = p_lesson;
   IF v_course IS NULL THEN RAISE EXCEPTION 'Material not found'; END IF;
-  IF NOT (can_manage_course(v_course)
-          OR (v_creator = auth.uid() AND v_limited AND teaches_in_course(v_course))) THEN
+  IF NOT (can_manage_course(v_course) OR public._owns_batch_lesson(p_lesson)) THEN
     RAISE EXCEPTION 'Not allowed';
   END IF;
   DELETE FROM lessons WHERE id = p_lesson;
@@ -1000,6 +1038,11 @@ DECLARE
   v_status   text;
 BEGIN
   IF auth.uid() IS NULL THEN RETURN NEW; END IF;
+  IF TG_OP = 'UPDATE' THEN
+    -- Nobody moves a submission to another student or assignment
+    NEW.student_id := OLD.student_id;
+    NEW.assignment_id := OLD.assignment_id;
+  END IF;
   SELECT a.course_id INTO v_course FROM assignments a WHERE a.id = NEW.assignment_id;
   IF can_manage_course(v_course) THEN
     RETURN NEW;
@@ -1068,6 +1111,13 @@ $$;
 -- 10. Early permissive policies that would bypass all of the above (OR-ed with the rest)
 -- ════════════════════════════════════════════════════════════════════════════
 DROP POLICY IF EXISTS "lessons_select" ON lessons;
+DROP POLICY IF EXISTS "lessons_insert" ON lessons;
+DROP POLICY IF EXISTS "assignments_insert" ON assignments;
+DROP POLICY IF EXISTS "assignments_update" ON assignments;
+DROP POLICY IF EXISTS "assignments_delete" ON assignments;
+DROP POLICY IF EXISTS "submissions_insert" ON assignment_submissions;
+DROP POLICY IF EXISTS "enrollments_insert" ON enrollments;
+DROP POLICY IF EXISTS "enrollments_update" ON enrollments;
 DROP POLICY IF EXISTS "lessons_update" ON lessons;
 DROP POLICY IF EXISTS "lessons_delete" ON lessons;
 DROP POLICY IF EXISTS "assignments_select" ON assignments;
@@ -1075,6 +1125,48 @@ DROP POLICY IF EXISTS "submissions_select" ON assignment_submissions;
 DROP POLICY IF EXISTS "submissions_update" ON assignment_submissions;
 DROP POLICY IF EXISTS "enrollments_delete" ON enrollments;
 DROP POLICY IF EXISTS "Students can self-enroll in free courses" ON course_enrollments;
+
+-- A legacy enrolment never changes student or course (a student could swap a free enrolment for
+-- a paid course through "System can update enrollment progress")
+CREATE OR REPLACE FUNCTION public.guard_legacy_enrollment()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF auth.uid() IS NOT NULL AND COALESCE(get_my_role(), '') NOT IN ('admin', 'co_admin') THEN
+    NEW.student_id := OLD.student_id;
+    NEW.course_id := OLD.course_id;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+DROP TRIGGER IF EXISTS trg_guard_legacy_enrollment ON enrollments;
+CREATE TRIGGER trg_guard_legacy_enrollment BEFORE UPDATE ON enrollments
+  FOR EACH ROW EXECUTE FUNCTION public.guard_legacy_enrollment();
+
+-- Flashcards of a lesson follow the lesson's timetable and batch limit
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'flashcards' AND column_name = 'lesson_id')
+     AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'flashcards' AND column_name = 'course_id')
+     AND EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'flashcards' AND policyname = 'Students can read flashcards for enrolled courses') THEN
+    DROP POLICY "Students can read flashcards for enrolled courses" ON flashcards;
+    CREATE POLICY "Students can read flashcards for enrolled courses"
+      ON flashcards FOR SELECT TO authenticated
+      USING (
+        EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role IN ('teacher', 'admin'))
+        OR (
+          EXISTS (SELECT 1 FROM course_enrollments
+                  WHERE user_id = auth.uid() AND course_id = flashcards.course_id
+                    AND payment_status IN ('not_required', 'completed'))
+          AND (flashcards.lesson_id IS NULL
+               OR (lesson_is_released(flashcards.lesson_id) AND lesson_visible_to_me(flashcards.lesson_id)))
+        )
+      );
+  END IF;
+END $$;
 
 -- The course's own staff can still remove legacy enrolments (any teacher could before)
 DROP POLICY IF EXISTS "Course managers remove enrolments" ON enrollments;
@@ -1094,11 +1186,15 @@ REVOKE EXECUTE ON FUNCTION public._section_opens_at(uuid, uuid)    FROM PUBLIC, 
 REVOKE EXECUTE ON FUNCTION public._assignment_due_at(uuid, uuid)   FROM PUBLIC, anon, authenticated;
 REVOKE EXECUTE ON FUNCTION public._place_in_batch(uuid, uuid)      FROM PUBLIC, anon, authenticated;
 REVOKE EXECUTE ON FUNCTION public._course_students(uuid)           FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public._opens_for_start(uuid, date)      FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public._batch_finished(uuid)            FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public._owns_batch_lesson(uuid)         FROM PUBLIC, anon, authenticated;
 GRANT  EXECUTE ON FUNCTION public._batch_of(uuid, uuid), public._has_access(uuid, uuid),
                            public._lesson_visible(uuid, uuid), public._assignment_visible(uuid, uuid),
                            public._course_anchor(uuid), public._section_opens_at(uuid, uuid),
                            public._assignment_due_at(uuid, uuid), public._place_in_batch(uuid, uuid),
-                           public._course_students(uuid)
+                           public._course_students(uuid), public._opens_for_start(uuid, date),
+                           public._batch_finished(uuid), public._owns_batch_lesson(uuid)
   TO service_role;
 
 -- Used in policies (so signed-in users need them) or called by the app

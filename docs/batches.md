@@ -91,11 +91,13 @@ ALTER TABLE assignments ADD COLUMN IF NOT EXISTS batch_limited boolean NOT NULL 
 Indexes: `course_batches(course_id)`, `batch_teachers(teacher_id)`, `batch_students(batch_id)`,
 `lesson_batches(batch_id)`, `assignment_batches(batch_id)`.
 
-Integrity triggers (BEFORE INSERT OR UPDATE, raise a readable error):
+Integrity triggers (BEFORE INSERT OR UPDATE, raise a readable error) — they hold even for direct
+table writes that bypass the RPCs:
 - `batch_students`: the batch belongs to `course_id`.
 - `lesson_batches` / `assignment_batches`: the batch's course equals the lesson's / assignment's course.
-- `batch_teachers`: the teacher's `profiles.role = 'teacher'` (`'Only teachers can be assigned to a batch'`).
-- `course_batches`: `updated_at = now()` on update.
+- `batch_teachers`: the teacher is an active `teacher`, and for an org course a member of that org.
+- `course_batches`: `course_id` never changes; `updated_at = now()` on update.
+Each table's columns are read only in its own branch (PL/pgSQL does not short-circuit `AND`).
 
 ### 4.2 `batch_limited`
 
@@ -109,10 +111,13 @@ lesson panel shows "Limited to batches: none — hidden from students".
 
 ## 5. Functions
 
-All `SECURITY DEFINER`, `SET search_path = public`, `STABLE` where read-only. Functions taking a
-user id are **internal**: `REVOKE EXECUTE … FROM PUBLIC, anon, authenticated` (Postgres grants
-EXECUTE to PUBLIC by default). Client-callable functions use `auth.uid()` only and are granted to
-`authenticated` and `service_role` (plus `anon` where noted).
+All `SECURITY DEFINER`, `SET search_path = public`, `STABLE` where read-only. Functions whose
+names start with `_` are **internal** (they take any user id or change data unchecked):
+`REVOKE EXECUTE … FROM PUBLIC, anon, authenticated` (Postgres grants EXECUTE to PUBLIC by default),
+granted to `service_role` only. Everything else is granted to `authenticated` and `service_role`
+(plus `anon` where noted) — including `teaches_student(p_course, p_student)`, which policies need
+and which only ever reports on the caller's own teaching. Create functions in dependency order
+(SQL-language bodies are checked when created).
 
 ### 5.1 Helpers
 
@@ -138,10 +143,11 @@ EXECUTE to PUBLIC by default). Client-callable functions use `auth.uid()` only a
 
 ### 5.2 Timetable
 
-Internal `_section_opens_at(p_section uuid, p_user uuid) → timestamptz` (NULL = open now). Let
-`B` = the user's batch in the section's course, `start_ts = (B.start_date::timestamp AT TIME ZONE 'UTC')`.
+Internal `_opens_for_start(p_section uuid, p_start date) → timestamptz` (NULL = open now) gives a
+section's opening for a batch starting on `p_start`; internal `_section_opens_at(p_section, p_user)`
+calls it with the user's batch start. With `start_ts = (p_start::timestamp AT TIME ZONE 'UTC')`:
 
-1. No batch, or `B.start_date` NULL → `sections.release_at` (today's behaviour).
+1. No batch, or no batch start date → `sections.release_at` (today's behaviour).
 2. The course **has a schedule** (any of its sections has `release_at`):
    - anchor = `(courses.start_date::timestamp AT TIME ZONE 'UTC')` if set, else the earliest
      `release_at` of the course's sections;
@@ -169,8 +175,12 @@ and an anchor (as in rule 2) and a `due_date` → `start_ts + (due_date - anchor
   "assignments": [{"id": "…", "due_at":   "…" | null}] }
 ```
 Sections: all of the course's sections. Assignments: published ones visible to the caller
-(`_assignment_visible`). Staff (course managers, batch teachers, batch managers) get `batch: null`
-and the course's own dates.
+(`_assignment_visible`), and only for callers with access to the course. Staff (course managers,
+batch teachers, batch managers) get `batch: null` and the course's own dates.
+
+Internal `_batch_finished(p_batch)`: the batch has a start date and its last week's opening
+(`_opens_for_start` over the course's sections; the start itself when there are none) plus 7 days
+is in the past.
 
 ### 5.3 Automatic placement
 
@@ -180,8 +190,7 @@ Internal `_place_in_batch(p_course uuid, p_user uuid) → uuid`:
 2. `pg_advisory_xact_lock(hashtext('batch:' || p_course::text))` — serialises placements per course.
 3. Already in a batch → return it.
 4. Candidates: the course's batches with `is_open`, room (`capacity IS NULL` or members <
-   capacity), and **not finished** — finished = `start_date IS NOT NULL AND start_date +
-   (number of the course's sections) * 7 days <= current_date`.
+   capacity), and **not finished** (`_batch_finished`).
 5. Order: not started yet (`start_date IS NULL OR start_date >= current_date`) first, then fewest
    current members, then `random()`.
 6. Insert (`assigned_by` NULL) and return the batch; no candidate → NULL (the student is
@@ -208,8 +217,8 @@ or a deleted batch (waiting). So automatic re-placement never undoes an admin's 
 | `place_waiting_students(p_course) → integer` | batch manager | `_place_in_batch` for every student with access and no batch; returns how many were placed. |
 | `get_course_batches(p_course) → jsonb` | batch manager, course manager, batch teacher of the course | `{ can_manage: boolean (batch manager), batches: [{id,name,start_date,capacity,is_open,member_count,teachers:[{id,full_name,email,is_active}]}], students: [{user_id,full_name,email,batch_id,enrolled_at,progress_percent}], waiting_count, teacher_choices: [{id,full_name,email}] }`. Students = profiles with role `student` and `_has_access`; `enrolled_at`/`progress_percent` from `course_enrollments` when present, else legacy `enrollments`. Batch and course managers get every student (`batch_id` NULL = waiting); a batch teacher gets only their batches' students and an empty `teacher_choices`. `teacher_choices` (batch managers only): active teachers, limited to the org's members for an org course. |
 | `my_teaching_batches() → jsonb` | any teacher | `[{id,name,start_date,capacity,is_open,course_id,course_title,member_count}]` for batches the caller teaches. |
-| `save_batch_lesson(p_lesson (NULL = new), p_course, p_section, p_title, p_type, p_content, p_url, p_batch_ids uuid[]) → uuid` | batch teacher or course manager | `p_section` must belong to `p_course`; `p_type IN ('text','video','link')` (no file upload — §11); `p_batch_ids` non-empty and each a batch of the course; a batch teacher may only name batches they teach. **Insert:** `batch_limited = true`, `is_required = false`, `created_by = caller`, `order_index` = last in the section, `type` and `lesson_type` = `p_type`, the text in `content`, the link in `url` (and `video_url` for video). **Update:** a batch teacher may update only lessons they created while they teach any batch of the course; content fields change; `batch_limited` is unchanged; the rows for batches the caller teaches are replaced by `p_batch_ids` and rows for other batches are kept. A course manager's update replaces all rows. |
-| `delete_batch_lesson(p_lesson) → void` | creator who teaches any batch of the course, or course manager | Delete the lesson. |
+| `save_batch_lesson(p_lesson (NULL = new), p_course, p_section, p_title, p_type, p_content, p_url, p_batch_ids uuid[]) → uuid` | batch teacher or course manager | `p_section` must belong to `p_course`; `p_type IN ('text','video','link')` (no file upload — §11); `p_batch_ids` non-empty and each a batch of the course; a batch teacher may only name batches they teach. **Insert:** `batch_limited = true`, `is_required = false`, `created_by = caller`, `order_index` = last in the section, `type` and `lesson_type` = `p_type`, the text in `content`, the link in `url` (and `video_url` for video). **Update:** `p_lesson` must belong to `p_course`; a batch teacher may update only **their own batch material** — internal `_owns_batch_lesson`: they created it, it is `batch_limited`, it has at least one batch, and every batch on it is one they teach (so leaving a batch, or a manager widening the material, ends their rights). Title, type, text, link and week (`p_section`, which moves it) change; `batch_limited` is unchanged; the batch rows are replaced by `p_batch_ids`. |
+| `delete_batch_lesson(p_lesson) → void` | `_owns_batch_lesson`, or course manager | Delete the lesson. |
 | `set_content_batches(p_kind ('lesson'\|'assignment'), p_id, p_limited boolean, p_batch_ids uuid[]) → void` | course manager | Set `batch_limited` and replace the join rows (ids must belong to the course). |
 | `course_outline(p_course) → jsonb` (granted to `anon` too) | anyone, published non-archived course only | `[{id,title,order_index,lessons:[{id,title,type,duration_minutes,is_preview,order_index}]}]` — titles only, for the public course page (needed once the old `USING (true)` lesson policy is removed, §6.4). Batch-limited lessons are left out. |
 
@@ -227,7 +236,7 @@ or a deleted batch (waiting). So automatic re-placement never undoes an admin's 
 - `lesson_boards` "Students read boards of lessons they can open": same shape as documents.
 - `lesson_activities` "Students can read activities for enrolled courses": `teaches_in_course(course_id) OR (has_course_access(course_id) AND lesson_is_released(lesson_id) AND lesson_visible_to_me(lesson_id)) OR <existing owner/admin branch>` (adds the release check the timetable needs).
 - `assignments` "Enrolled students can view published assignments": `is_published AND (teaches_in_course(course_id) OR (has_course_access(course_id) AND (section_id IS NULL OR section_is_released(section_id)) AND assignment_visible_to_me(id)))`.
-- `guard_submission_grading()`: course managers unchanged; when the caller `teaches_student(course, NEW.student_id)` (and is not a course manager), keep the proposed `grade`, `feedback`, `rubric_scores`, `graded_at`, `status` and reset every other column to `OLD` (batch teachers can only grade); students unchanged.
+- `guard_submission_grading()`: on UPDATE, `student_id` and `assignment_id` are always reset to `OLD` first (nobody can move or take over a submission) and every decision uses those values. Course managers unchanged; on UPDATE by a caller who `teaches_student(course, student)` (and is not a course manager), keep the proposed `grade`, `feedback`, `rubric_scores`, `graded_at`, `status` and reset every other column to `OLD` (batch teachers can only grade); students unchanged. The batch-teacher branch never runs on INSERT.
 - `can_self_issue_certificate(p_course)`: the required-lesson check counts only lessons with `_lesson_visible(l.id, auth.uid())`.
 
 ### 6.3 New policies
@@ -239,9 +248,23 @@ or a deleted batch (waiting). So automatic re-placement never undoes an admin's 
 ### 6.4 Legacy policy clean-up
 Early migrations created permissive policies that no later migration drops; permissive policies are
 OR-ed, so if they are live, batch limits (and enrolment gating) do nothing. Drop if present:
-- From `20260409030710`: `lessons_select`, `assignments_select` (`USING (true)`), `lessons_update`,
-  `lessons_delete`, `submissions_select`, `submissions_update` (any teacher), `enrollments_delete`
-  (any teacher). Proper policies already cover each case (057/053).
+- From `20260409030710`: `lessons_select`, `assignments_select` (`USING (true)`); `lessons_insert`,
+  `lessons_update`, `lessons_delete`, `assignments_insert`, `assignments_update`,
+  `assignments_delete` (any teacher edits any course); `submissions_select`, `submissions_update`
+  (any teacher), `submissions_insert` (053's "Students can submit assignments" replaces it);
+  `enrollments_insert` (self-enrol in any course, paid included), `enrollments_update`,
+  `enrollments_delete` (any teacher). 057/053 cover each legitimate case; enrolment deletion by
+  course managers gets the new policy in §6.3.
+- A BEFORE UPDATE trigger on legacy `enrollments` keeps `student_id` and `course_id` unchanged for
+  anyone but `admin`/`co_admin` (the surviving "System can update enrollment progress" policy would
+  otherwise let a student move a free enrolment to a paid course).
+- `flashcards` "Students can read flashcards for enrolled courses" (if that policy and the
+  `lesson_id`/`course_id` columns exist): enrolled students read only cards whose lesson is
+  released for them and visible to them.
+- The `ai-generate` edge function's student tasks (lesson summary, flashcards) refuse lessons that
+  are limited to another batch or not yet open for the student's batch, using `_lesson_visible`
+  and `_section_opens_at` with the service role; if those functions are missing (migration not
+  yet run) the old behaviour applies.
 - From `20260423064705`: "Students can self-enroll in free courses" (any course, paid included);
   053's "Users can enroll in free courses" covers free enrolment properly.
 
@@ -283,7 +306,7 @@ exams, live sessions, announcements, storage policies.
     text/video/link, text or link) and edit/delete for their own (`save_batch_lesson`,
     `delete_batch_lesson`).
   - **Assignments**: the course's published assignments; each opens the existing
-    `SubmissionsModal` (RLS shows only this teacher's students).
+    `SubmissionsModal` with AI marking switched off (RLS shows only this teacher's students).
 - `TeacherStudents` and `TeacherAssignments` stay owner-only; batch teachers use this page.
 
 ### 7.4 Students
@@ -324,7 +347,7 @@ exams, live sessions, announcements, storage policies.
   "My batches", student player dates and batch label, public course outline.
 
 ## 10. Deployment
-`npx supabase db push --remote` (061), redeploy the site. No edge function changes.
+`npx supabase db push --remote` (061), `npx supabase functions deploy ai-generate`, redeploy the site.
 
 ## 11. Non-goals / limitations
 Students choosing a batch; blocking enrolment when all batches are full; per-batch prices;
@@ -343,3 +366,12 @@ certificates counting other batches' lessons; activities lacking a release check
 scoped to owners; due dates on the dashboard; nav groups; legacy `student_id`; live permissive
 legacy policies; default EXECUTE grants on internal functions; leaking other users' batches;
 unrestricted submission updates by batch teachers. All are resolved above.
+
+A second fresh-context review found: `teaches_student` wrongly classed as internal; the INSERT case
+of the grading guard; DELETE-trigger conditions; function creation order; submissions movable to
+another student or assignment; more live legacy policies (any-teacher lesson and assignment writes,
+any-course self-enrolment, legacy enrolment swaps); `save_batch` batch/course pairing; flashcards
+and AI student tools bypassing batch limits; direct table writes skipping teacher checks or moving
+a batch between courses; schedule data for non-members; former batch teachers keeping edit rights;
+"finished" ignoring uneven spacing; AI marking for batch teachers. All are resolved above, and the
+migration's local tests cover each one.

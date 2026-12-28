@@ -1262,13 +1262,27 @@ async function handleStudentTask(req: Request, admin: any, userId: string, apiKe
 
   const { data: lesson } = await admin
     .from('lessons')
-    .select('id, course_id, title, content, description, ai_summary')
+    .select('id, course_id, section_id, title, content, description, ai_summary')
     .eq('id', body.lesson_id)
     .maybeSingle();
   if (!lesson) return jsonResponse({ error: 'Lesson not found' }, 404);
 
   const { data: hasAccess } = await admin.rpc('has_course_access', { p_course_id: lesson.course_id, p_user_id: userId });
   if (!hasAccess) return jsonResponse({ error: 'You need to be enrolled in this course to use AI tools.' }, 403);
+
+  // A lesson limited to another batch, or in a week the student's batch has not reached, is not
+  // theirs to summarise yet. (If the batches update is not in the database yet, these checks
+  // fail and the old behaviour applies.)
+  const [visible, opens] = await Promise.all([
+    admin.rpc('_lesson_visible', { p_lesson: lesson.id, p_user: userId }),
+    lesson.section_id ? admin.rpc('_section_opens_at', { p_section: lesson.section_id, p_user: userId }) : Promise.resolve({ data: null, error: null }),
+  ]);
+  if (!visible.error && visible.data === false) {
+    return jsonResponse({ error: 'This lesson is not part of your batch.' }, 403);
+  }
+  if (!opens.error && opens.data && new Date(opens.data).getTime() > Date.now()) {
+    return jsonResponse({ error: 'This lesson has not opened for your batch yet.' }, 403);
+  }
 
   // Work that already exists is returned without charging again.
   if (task === 'summarize_lesson' && lesson.ai_summary) {
