@@ -58,7 +58,7 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({
         key_present: false,
         key_works: false,
-        model: "claude-sonnet-4-5",
+        model: "claude-sonnet-4-6",
         latency_ms: 0,
       }), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
     }
@@ -75,7 +75,7 @@ Deno.serve(async (req: Request) => {
           "content-type": "application/json",
         },
         body: JSON.stringify({
-          model: "claude-sonnet-4-5",
+          model: "claude-sonnet-4-6",
           max_tokens: 10,
           messages: [{ role: "user", content: "say hi" }],
         }),
@@ -91,7 +91,7 @@ Deno.serve(async (req: Request) => {
     return new Response(JSON.stringify({
       key_present: true,
       key_works: keyWorks,
-      model: "claude-sonnet-4-5",
+      model: "claude-sonnet-4-6",
       latency_ms: latencyMs,
     }), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 
