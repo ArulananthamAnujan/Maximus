@@ -8,27 +8,57 @@ import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import ProgressBar from '../../components/ui/ProgressBar';
 import type { Enrollment, Profile, Course } from '../../types';
 
+/** One student in one course. They can be in either enrolment table, or both. */
+type EnrolmentRow = Enrollment & { legacyId: string | null; currentId: string | null; source: string };
+
 export default function AdminEnrollments() {
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [enrollments, setEnrollments] = useState<EnrolmentRow[]>([]);
   const [students, setStudents] = useState<Profile[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [deleteTarget, setDeleteTarget] = useState<Enrollment | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EnrolmentRow | null>(null);
   const [showAdd, setShowAdd] = useState(false);
   const [addForm, setAddForm] = useState({ student_id: '', course_id: '' });
   const [adding, setAdding] = useState(false);
   const { toast } = useToast();
 
   const fetchData = async () => {
-    const [enrollRes, studRes, coursRes] = await Promise.all([
-      supabase.from('enrollments').select('*, student:profiles(full_name, email), course:courses(title)').order('enrolled_at', { ascending: false }),
+    // Both tables: the older one (admin enrolments so far) and the one the website, free sign-ups,
+    // co-admins and payments use. Names are looked up separately, so neither table needs a join.
+    const [legacyRes, currentRes, studRes, coursRes] = await Promise.all([
+      supabase.from('enrollments').select('id, student_id, course_id, enrolled_at, completed_at, progress_percent'),
+      supabase.from('course_enrollments').select('id, user_id, course_id, enrolled_at, completed_at, progress_percent, enrollment_type, payment_status'),
       supabase.from('profiles').select('*').eq('role', 'student'),
-      supabase.from('courses').select('id, title').eq('is_published', true),
+      supabase.from('courses').select('id, title, is_published'),
     ]);
-    if (enrollRes.data) setEnrollments(enrollRes.data as Enrollment[]);
+    const rows = new Map<string, EnrolmentRow>();
+    for (const e of legacyRes.data ?? []) {
+      rows.set(`${e.student_id}:${e.course_id}`, { ...e, legacyId: e.id, currentId: null, source: 'Added by admin' } as EnrolmentRow);
+    }
+    for (const e of currentRes.data ?? []) {
+      const key = `${e.user_id}:${e.course_id}`;
+      const source = e.payment_status === 'pending' ? 'Payment pending' : e.payment_status === 'refunded' ? 'Refunded'
+        : e.enrollment_type === 'paid' ? 'Paid' : e.enrollment_type === 'free' ? 'Free sign-up' : 'Added by staff';
+      const old = rows.get(key);
+      rows.set(key, {
+        ...(old ?? {}), id: key, student_id: e.user_id, course_id: e.course_id,
+        enrolled_at: old?.enrolled_at && old.enrolled_at < e.enrolled_at ? old.enrolled_at : e.enrolled_at,
+        completed_at: e.completed_at ?? old?.completed_at ?? null,
+        progress_percent: Math.max(e.progress_percent ?? 0, old?.progress_percent ?? 0),
+        legacyId: old?.legacyId ?? null, currentId: e.id, source,
+      } as EnrolmentRow);
+    }
+    const ids = [...new Set([...rows.values()].map(r => r.student_id))];
+    const { data: people } = ids.length ? await supabase.from('profiles').select('id, full_name, email').in('id', ids) : { data: [] };
+    const personOf = new Map((people ?? []).map(x => [x.id, x]));
+    const courseOf = new Map((coursRes.data ?? []).map(c => [c.id, c]));
+    setEnrollments([...rows.values()]
+      .map(r => ({ ...r, id: `${r.student_id}:${r.course_id}`, student: personOf.get(r.student_id) as Profile | undefined, course: courseOf.get(r.course_id) as Course | undefined }))
+      .sort((a, b) => Date.parse(b.enrolled_at) - Date.parse(a.enrolled_at)));
+    if (legacyRes.error || currentRes.error) toast.error('Some enrolments could not be loaded.');
     if (studRes.data) setStudents(studRes.data as Profile[]);
-    if (coursRes.data) setCourses(coursRes.data as Course[]);
+    if (coursRes.data) setCourses(coursRes.data.filter(c => c.is_published) as Course[]);
     setLoading(false);
   };
 
@@ -36,8 +66,13 @@ export default function AdminEnrollments() {
 
   const handleDelete = async () => {
     if (!deleteTarget) return;
-    await supabase.from('enrollments').delete().eq('id', deleteTarget.id);
-    toast.success('Enrolment removed');
+    // Remove it from whichever tables hold it, or the student keeps access through the other one
+    const results = await Promise.all([
+      deleteTarget.legacyId ? supabase.from('enrollments').delete().eq('id', deleteTarget.legacyId) : Promise.resolve({ error: null }),
+      deleteTarget.currentId ? supabase.from('course_enrollments').delete().eq('id', deleteTarget.currentId) : Promise.resolve({ error: null }),
+    ]);
+    if (results.some(r => r.error)) toast.error('Could not remove the enrolment completely. Please try again.');
+    else toast.success('Enrolment removed');
     setDeleteTarget(null);
     fetchData();
   };
@@ -45,9 +80,20 @@ export default function AdminEnrollments() {
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdding(true);
-    const { error } = await supabase.from('enrollments').insert({ student_id: addForm.student_id, course_id: addForm.course_id });
-    if (!error) { toast.success('Student enrolled'); setShowAdd(false); setAddForm({ student_id: '', course_id: '' }); fetchData(); }
-    else toast.error('Enrolment failed — student may already be enrolled');
+    if (enrollments.some(r => r.student_id === addForm.student_id && r.course_id === addForm.course_id)) {
+      toast.error('This student is already enrolled in that course.');
+      setAdding(false);
+      return;
+    }
+    // Into both tables, like a paid purchase, so every page and the access checks agree
+    const { error } = await supabase.from('course_enrollments').insert({
+      user_id: addForm.student_id, course_id: addForm.course_id,
+      enrollment_type: 'admin_granted', payment_status: 'not_required', amount_paid: 0,
+    });
+    if (!error) {
+      await supabase.from('enrollments').insert({ student_id: addForm.student_id, course_id: addForm.course_id });
+      toast.success('Student enrolled'); setShowAdd(false); setAddForm({ student_id: '', course_id: '' }); fetchData();
+    } else toast.error('Enrolment failed. The student may already be enrolled.');
     setAdding(false);
   };
 
@@ -94,7 +140,10 @@ export default function AdminEnrollments() {
                         <p className="font-medium text-gray-900 dark:text-white text-sm">{student?.full_name || '—'}</p>
                         <p className="text-xs text-gray-400">{student?.email}</p>
                       </td>
-                      <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-300 hidden md:table-cell">{course?.title || '—'}</td>
+                      <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-300 hidden md:table-cell">
+                        {course?.title || '—'}
+                        <span className="block text-xs text-gray-400">{e.source}</span>
+                      </td>
                       <td className="px-4 py-3 hidden lg:table-cell">
                         <div className="flex items-center gap-2 w-32">
                           <ProgressBar value={e.progress_percent} size="sm" />

@@ -27,18 +27,21 @@ export default function AdminDashboard() {
   const [logs, setLogs] = useState<ActivityLog[]>([]);
   const [revenueData, setRevenueData] = useState<RevenueDay[]>([]);
   const [loading, setLoading] = useState(true);
+  const [recentCounts, setRecentCounts] = useState<{ users: number; courses: number; enrolments: number; revenue: number; certificates: number; students: number } | null>(null);
 
   useEffect(() => {
     const fetchData = async () => {
       const thirtyDaysAgo = new Date();
       thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
 
-      const [usersRes, coursesRes, enrollmentsRes, paymentsRes, certsRes, logsRes, recentPaymentsRes] = await Promise.all([
-        supabase.from('profiles').select('id, role, is_active', { count: 'exact' }),
-        supabase.from('courses').select('id, is_published', { count: 'exact' }),
-        supabase.from('enrollments').select('id', { count: 'exact' }),
-        supabase.from('payments').select('amount, status').eq('status', 'completed'),
-        supabase.from('certificates').select('id', { count: 'exact' }).eq('revoked', false),
+      const [usersRes, coursesRes, enrollmentsRes, currentEnrollmentsRes, paymentsRes, certsRes, logsRes, recentPaymentsRes] = await Promise.all([
+        supabase.from('profiles').select('id, role, is_active, created_at', { count: 'exact' }),
+        supabase.from('courses').select('id, is_published, created_at', { count: 'exact' }),
+        // Both enrolment tables: the older one, and the one the website and payments use
+        supabase.from('enrollments').select('student_id, course_id, enrolled_at'),
+        supabase.from('course_enrollments').select('user_id, course_id, enrolled_at').in('payment_status', ['not_required', 'completed']),
+        supabase.from('payments').select('amount, status, created_at').eq('status', 'completed'),
+        supabase.from('certificates').select('id, issued_at', { count: 'exact' }).eq('revoked', false),
         supabase.from('activity_logs').select('id, action, entity_type, details, created_at, user:profiles(full_name, email, role)').order('created_at', { ascending: false }).limit(10),
         supabase.from('payments').select('amount, created_at').eq('status', 'completed').gte('created_at', thirtyDaysAgo.toISOString()),
       ]);
@@ -47,10 +50,30 @@ export default function AdminDashboard() {
       const publishedCourses = coursesRes.data?.filter(c => c.is_published).length || 0;
       const activeStudents = usersRes.data?.filter(u => u.role === 'student' && u.is_active).length || 0;
 
+      // A student in the same course in both tables counts once
+      const enrolments = new Map<string, string | null>();
+      for (const e of enrollmentsRes.data ?? []) enrolments.set(`${e.student_id}:${e.course_id}`, e.enrolled_at);
+      for (const e of currentEnrollmentsRes.data ?? []) {
+        const key = `${e.user_id}:${e.course_id}`;
+        if (!enrolments.has(key)) enrolments.set(key, e.enrolled_at);
+      }
+
+      // Real figures for the last 30 days (these used to be fixed percentages)
+      const since = thirtyDaysAgo.getTime();
+      const recent = (dates: (string | null | undefined)[]) => dates.filter(d => d && Date.parse(d) >= since).length;
+      setRecentCounts({
+        users: recent((usersRes.data ?? []).map(u => u.created_at)),
+        courses: recent((coursesRes.data ?? []).map(c => c.created_at)),
+        enrolments: recent([...enrolments.values()]),
+        revenue: (paymentsRes.data ?? []).filter(p => p.created_at && Date.parse(p.created_at) >= since).reduce((sum, p) => sum + (p.amount || 0), 0),
+        certificates: recent((certsRes.data ?? []).map(c => c.issued_at)),
+        students: recent((usersRes.data ?? []).filter(u => u.role === 'student').map(u => u.created_at)),
+      });
+
       setStats({
         totalUsers: usersRes.count || 0,
         totalCourses: coursesRes.count || 0,
-        totalEnrollments: enrollmentsRes.count || 0,
+        totalEnrollments: enrolments.size,
         totalRevenue: revenue,
         totalCertificates: certsRes.count || 0,
         activeStudents,
@@ -78,12 +101,12 @@ export default function AdminDashboard() {
   }, []);
 
   const STAT_CARDS = stats ? [
-    { title: 'Total Users', value: stats.totalUsers.toLocaleString(), icon: Users, color: 'bg-blue-500', change: '+12%', href: '/admin/users' },
-    { title: 'Total Courses', value: stats.totalCourses.toLocaleString(), icon: BookOpen, color: 'bg-amber-500', change: '+5%', href: '/admin/courses' },
-    { title: 'Total Enrolments', value: stats.totalEnrollments.toLocaleString(), icon: GraduationCap, color: 'bg-green-500', change: '+18%', href: '/admin/enrollments' },
-    { title: 'Total Revenue', value: `A$${stats.totalRevenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`, icon: DollarSign, color: 'bg-emerald-600', change: '+23%', href: '/admin/payments' },
-    { title: 'Certificates Issued', value: stats.totalCertificates.toLocaleString(), icon: Award, color: 'bg-gold-500', change: '+9%', href: '/admin/certificates' },
-    { title: 'Active Students', value: stats.activeStudents.toLocaleString(), icon: UserCheck, color: 'bg-teal-500', change: '+8%', href: '/admin/users' },
+    { title: 'Total Users', value: stats.totalUsers.toLocaleString(), icon: Users, color: 'bg-blue-500', change: recentCounts ? `${recentCounts.users} new` : '', href: '/admin/users' },
+    { title: 'Total Courses', value: stats.totalCourses.toLocaleString(), icon: BookOpen, color: 'bg-amber-500', change: recentCounts ? `${recentCounts.courses} new` : '', href: '/admin/courses' },
+    { title: 'Total Enrolments', value: stats.totalEnrollments.toLocaleString(), icon: GraduationCap, color: 'bg-green-500', change: recentCounts ? `${recentCounts.enrolments} new` : '', href: '/admin/enrollments' },
+    { title: 'Total Revenue', value: `A$${stats.totalRevenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`, icon: DollarSign, color: 'bg-emerald-600', change: recentCounts ? `A$${recentCounts.revenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}` : '', href: '/admin/payments' },
+    { title: 'Certificates Issued', value: stats.totalCertificates.toLocaleString(), icon: Award, color: 'bg-gold-500', change: recentCounts ? `${recentCounts.certificates} issued` : '', href: '/admin/certificates' },
+    { title: 'Active Students', value: stats.activeStudents.toLocaleString(), icon: UserCheck, color: 'bg-teal-500', change: recentCounts ? `${recentCounts.students} joined` : '', href: '/admin/users' },
   ] : [];
 
   const maxRevenue = Math.max(...revenueData.map(d => d.amount), 1);
@@ -114,8 +137,8 @@ export default function AdminDashboard() {
                 </div>
                 <p className="text-3xl font-bold text-gray-900 dark:text-white font-playfair">{stat.value}</p>
                 <div className="flex items-center justify-between mt-2">
-                  <p className="text-sm text-green-600 dark:text-green-400 flex items-center gap-1">
-                    <TrendingUp className="w-3.5 h-3.5" /> {stat.change} vs last month
+                  <p className="text-sm text-gray-500 dark:text-gray-400 flex items-center gap-1">
+                    {stat.change && <><TrendingUp className="w-3.5 h-3.5 text-green-600 dark:text-green-400" /> {stat.change} in the last 30 days</>}
                   </p>
                   <ArrowUpRight className="w-4 h-4 text-gray-300 dark:text-navy-600 group-hover:text-gray-500 dark:group-hover:text-gray-400 transition-colors" />
                 </div>

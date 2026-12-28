@@ -51,12 +51,21 @@ export default function AdminPayments() {
 
   const fetchPayouts = async () => {
     setPayoutsLoading(true);
+    // teacher_id points at the sign-in table, not profiles, so the database cannot join the
+    // teacher's name in one query (that returned 400). Load the names separately.
     let query = supabase.from('teacher_payouts')
-      .select('*, teacher:profiles(full_name, email)')
+      .select('*')
       .order('requested_at', { ascending: false });
     if (payoutStatusFilter !== 'all') query = query.eq('status', payoutStatusFilter);
-    const { data } = await query;
-    if (data) setPayouts(data as PayoutRequest[]);
+    const { data, error } = await query;
+    if (error) toast.error('Could not load payout requests.');
+    const rows = (data ?? []) as (Omit<PayoutRequest, 'teacher'> & { teacher_id: string })[];
+    const ids = [...new Set(rows.map(r => r.teacher_id))];
+    const { data: people } = ids.length
+      ? await supabase.from('profiles').select('id, full_name, email').in('id', ids)
+      : { data: [] as { id: string; full_name: string; email: string }[] };
+    const byId = new Map((people ?? []).map(t => [t.id, { full_name: t.full_name, email: t.email }]));
+    setPayouts(rows.map(r => ({ ...r, teacher: byId.get(r.teacher_id) ?? null })));
     setPayoutsLoading(false);
   };
 
