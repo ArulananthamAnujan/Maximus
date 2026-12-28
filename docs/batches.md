@@ -73,7 +73,7 @@ batch_teachers (batch_id uuid REFERENCES course_batches(id) ON DELETE CASCADE,
                 created_at timestamptz NOT NULL DEFAULT now(),
                 PRIMARY KEY (batch_id, teacher_id))
 batch_students (course_id uuid REFERENCES courses(id) ON DELETE CASCADE,
-                user_id uuid REFERENCES profiles(id) ON DELETE CASCADE,
+                user_id uuid REFERENCES auth.users(id) ON DELETE CASCADE,  -- 063: was profiles(id); see review log
                 batch_id uuid NOT NULL REFERENCES course_batches(id) ON DELETE CASCADE,
                 assigned_by uuid REFERENCES profiles(id) ON DELETE SET NULL,  -- NULL = automatic
                 assigned_at timestamptz NOT NULL DEFAULT now(),

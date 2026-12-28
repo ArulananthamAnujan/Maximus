@@ -55,8 +55,11 @@ export default function AdminCategories() {
       .from('course_categories')
       .update({ is_active: !cat.is_active })
       .eq('id', cat.id);
-    if (!error) {
+    if (error) {
+      toast.error(cat.is_active ? 'Could not hide the category.' : 'Could not show the category.');
+    } else {
       setCategories(prev => prev.map(c => c.id === cat.id ? { ...c, is_active: !c.is_active } : c));
+      toast.success(cat.is_active ? `"${cat.name}" is hidden from new courses.` : `"${cat.name}" is shown again.`);
     }
   };
 
@@ -143,10 +146,10 @@ export default function AdminCategories() {
                         autoFocus
                         onKeyDown={e => { if (e.key === 'Enter') handleSaveEdit(cat.id); if (e.key === 'Escape') setEditingId(null); }}
                       />
-                      <button onClick={() => handleSaveEdit(cat.id)} className="p-1.5 text-emerald-600 hover:text-emerald-700">
+                      <button onClick={() => handleSaveEdit(cat.id)} aria-label="Save the new name" title="Save" className="p-1.5 text-emerald-600 hover:text-emerald-700">
                         <Check className="w-4 h-4" />
                       </button>
-                      <button onClick={() => setEditingId(null)} className="p-1.5 text-gray-400 hover:text-gray-600">
+                      <button onClick={() => setEditingId(null)} aria-label="Cancel renaming" title="Cancel" className="p-1.5 text-gray-400 hover:text-gray-600">
                         <X className="w-4 h-4" />
                       </button>
                     </div>
@@ -159,16 +162,18 @@ export default function AdminCategories() {
                         <span className="ml-2 text-xs text-gray-400 dark:text-gray-500">{cat.slug}</span>
                       </div>
 
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="flex items-center gap-1 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                         <button
                           onClick={() => { setEditingId(cat.id); setEditName(cat.name); }}
                           className="p-1.5 text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 rounded-lg hover:bg-gray-100 dark:hover:bg-navy-600 transition-colors"
                           title="Rename"
+                          aria-label={`Rename ${cat.name}`}
                         >
                           <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => handleToggleActive(cat)}
+                          title={cat.is_active ? 'Shown to teachers and students. Click to hide.' : 'Hidden. Click to show again.'}
                           className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors ${
                             cat.is_active
                               ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-200 dark:hover:bg-emerald-900/50'
@@ -181,6 +186,7 @@ export default function AdminCategories() {
                           onClick={() => handleDelete(cat)}
                           className="p-1.5 text-gray-300 hover:text-red-500 dark:text-gray-600 dark:hover:text-red-400 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
                           title="Delete"
+                          aria-label={`Delete ${cat.name}`}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
