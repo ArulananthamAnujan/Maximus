@@ -20,6 +20,8 @@ import { useCourseProgress, useUpdateLessonProgress } from '../../hooks/useProgr
 import { toast as sonnerToast } from 'sonner';
 import type { Course, Section, Lesson, Quiz, QuizAttempt } from '../../types';
 import type { Board } from '../../components/course/LectureBoard';
+import { myCourseSchedule, batchTiming } from '../../lib/batches';
+import type { CourseSchedule } from '../../lib/batches';
 
 const FlashcardStudyModal = lazy(() => import('../../components/ai/FlashcardStudyModal'));
 const LectureBoard = lazy(() => import('../../components/course/LectureBoard'));
@@ -156,6 +158,8 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
   const accessLoading = !preview && access.isLoading;
   const { data: courseProgressData } = useCourseProgress(preview ? undefined : courseId);
   const [weekRatings, setWeekRatings] = useState<Map<string, number>>(new Map());
+  // The student's batch (its own timetable and materials), or null
+  const [batch, setBatch] = useState<CourseSchedule['batch']>(null);
   // The live board shown beside an AI lecture video
   const [board, setBoard] = useState<{ lessonId: string; board: Board } | null>(null);
   const courseProgressRows = courseProgressData ?? EMPTY_PROGRESS;
@@ -199,12 +203,18 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
   useEffect(() => {
     if (!courseId || !profile) return;
     const fetchData = async () => {
-      const [courseRes, sectionsRes, quizRes, attemptRes] = await Promise.all([
+      const [courseRes, sectionsRes, quizRes, attemptRes, schedule] = await Promise.all([
         supabase.from('courses').select('*, teacher:profiles(full_name, avatar_url)').eq('id', courseId).maybeSingle(),
         supabase.from('sections').select('*, lessons(*)').eq('course_id', courseId).order('order_index'),
         supabase.from('quizzes').select('*').eq('course_id', courseId).order('created_at'),
         supabase.from('quiz_attempts').select('*').eq('student_id', profile.id),
+        // The student's batch timetable (null before the batches update, or when it cannot load)
+        myCourseSchedule(courseId).catch(() => null),
       ]);
+      setBatch(schedule?.batch ?? null);
+      // Each week opens on the student's batch date instead of the course's own date
+      const batchOpens = new Map((schedule?.sections ?? []).map(x => [x.id, x.opens_at]));
+      const sectionRows = (sectionsRes.data ?? []).map(sec => (batchOpens.has(sec.id) ? { ...sec, release_at: batchOpens.get(sec.id) ?? null } : sec));
       if (!preview) {
         supabase.from('week_feedback').select('section_id, rating').eq('course_id', courseId).eq('student_id', profile.id)
           .then(({ data }) => setWeekRatings(new Map((data ?? []).map(r => [r.section_id, r.rating]))));
@@ -213,7 +223,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
       if (courseRes.data) setCourse(courseRes.data as Course);
 
       if (sectionsRes.data) {
-        const secs = sectionsRes.data.map(s => ({
+        const secs = sectionRows.map(s => ({
           ...s,
           // Weeks that have not opened yet show no lessons (the database already hides them from students)
           lessons: opensOn(s) ? [] : [...(s.lessons || [])].sort(byLessonOrder),
@@ -253,7 +263,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
 
       if (quizRes.data) {
         const attempts = (attemptRes.data || []) as QuizAttempt[];
-        const notOpenYet = new Set((sectionsRes.data ?? []).filter(s => opensOn(s)).map(s => s.id));
+        const notOpenYet = new Set(sectionRows.filter(s => opensOn(s)).map(s => s.id));
         const quizzesWithAttempts: QuizWithAttempt[] = (quizRes.data as Quiz[]).filter(q => !q.section_id || !notOpenYet.has(q.section_id)).map(q => {
           const qAttempts = attempts.filter(a => a.quiz_id === q.id);
           const best = qAttempts.sort((a, b) => b.score - a.score)[0] || null;
@@ -743,7 +753,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
   };
 
   return (
-    <DashboardLayout navItems={nav} title={course?.title || 'Course'} subtitle="">
+    <DashboardLayout navItems={nav} title={course?.title || 'Course'} subtitle={batch ? `${batch.name} · ${batchTiming(batch.start_date).label}` : ''}>
       <div className="flex gap-0 -m-4 sm:-m-6 h-[calc(100vh-7rem)]">
 
         {/* Desktop sidebar */}
@@ -819,7 +829,7 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
                       <h1 className="text-xl font-bold text-gray-900 dark:text-white leading-snug">
                         {activeLesson.title}
                       </h1>
-                      {course && <p className="text-xs text-gray-400 mt-1">{course.title}</p>}
+                      {course && <p className="text-xs text-gray-400 mt-1">{course.title}{batch ? ` · ${batch.name}` : ''}</p>}
                     </div>
                     <div className="shrink-0 flex items-center gap-2">
                       {hasAccess && completedLessons.has(activeLesson.id) ? (
@@ -1423,7 +1433,14 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
                 <div className="w-20 h-20 rounded-2xl bg-gray-100 dark:bg-navy-800 flex items-center justify-center mb-4">
                   <BookOpen className="w-10 h-10 text-gray-300 dark:text-navy-600" />
                 </div>
-                <p className="text-gray-500 dark:text-gray-400 font-medium">Select a lesson to begin</p>
+                {batch?.start_date && !batchTiming(batch.start_date).started ? (
+                  <>
+                    <p className="text-gray-700 dark:text-gray-200 font-semibold">Your batch starts on {new Date(`${batch.start_date}T00:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+                    <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">You are in {batch.name}. The first week opens on that day.</p>
+                  </>
+                ) : (
+                  <p className="text-gray-500 dark:text-gray-400 font-medium">Select a lesson to begin</p>
+                )}
               </div>
             )}
           </div>

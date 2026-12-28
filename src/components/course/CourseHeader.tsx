@@ -2,7 +2,7 @@ import { ArrowLeft, Eye, Rocket } from 'lucide-react';
 import type { ReadinessItem } from '../../lib/workspace';
 import { itemComplete } from '../../lib/workspace';
 
-export type WorkspaceTab = 'overview' | 'weeks' | 'assessments' | 'schedule' | 'results' | 'settings';
+export type WorkspaceTab = 'overview' | 'weeks' | 'assessments' | 'schedule' | 'results' | 'batches' | 'settings';
 
 const TABS: { id: WorkspaceTab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
@@ -10,6 +10,7 @@ const TABS: { id: WorkspaceTab; label: string }[] = [
   { id: 'assessments', label: 'Assessments' },
   { id: 'schedule', label: 'Schedule' },
   { id: 'results', label: 'Students & results' },
+  { id: 'batches', label: 'Batches' },
   { id: 'settings', label: 'Settings' },
 ];
 

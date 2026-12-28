@@ -14,13 +14,15 @@ interface Props {
   assignment: WsAssignment;
   onClose: () => void;
   onChanged: () => void;
+  /** AI-suggested marks (course staff only; batch teachers mark by hand). Default true. */
+  allowAi?: boolean;
 }
 
 // Out of tokens or not on the plan: the rest would fail the same way.
 const STOP_ALL = /not enough tokens|insufficient tokens|not available on your current plan|inactive/i;
 
 /** Everything students handed in for one assignment, with marking and AI-suggested marks. */
-export default function SubmissionsModal({ assignment, onClose, onChanged }: Props) {
+export default function SubmissionsModal({ assignment, onClose, onChanged, allowAi = true }: Props) {
   const [subs, setSubs] = useState<GradableSubmission[] | null>(null);
   const [suggestions, setSuggestions] = useState<Map<string, MarkSuggestion>>(new Map());
   const [grading, setGrading] = useState<GradableSubmission | null>(null);
@@ -34,11 +36,11 @@ export default function SubmissionsModal({ assignment, onClose, onChanged }: Pro
         .select('id, content, file_url, grade, feedback, rubric_scores, submitted_at, student:profiles(full_name, email)')
         .eq('assignment_id', assignment.id)
         .order('submitted_at', { ascending: true }),
-      loadMarkSuggestions(assignment.id).catch(() => new Map<string, MarkSuggestion>()),
+      allowAi ? loadMarkSuggestions(assignment.id).catch(() => new Map<string, MarkSuggestion>()) : Promise.resolve(new Map<string, MarkSuggestion>()),
     ]);
     setSubs((data ?? []) as unknown as GradableSubmission[]);
     setSuggestions(s);
-  }, [assignment.id]);
+  }, [assignment.id, allowAi]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -109,7 +111,7 @@ export default function SubmissionsModal({ assignment, onClose, onChanged }: Pro
           <button onClick={onClose} disabled={!!batch || accepting} aria-label="Close" className="p-2 rounded-lg text-slate-400 hover:bg-slate-100"><X className="w-4 h-4" /></button>
         </div>
 
-        {subs && unmarked.length > 0 && (
+        {allowAi && subs && unmarked.length > 0 && (
           <div className="flex items-center gap-2 flex-wrap px-6 py-3 border-b border-slate-100 bg-slate-50">
             {batch ? (
               <p className="flex items-center gap-2 text-sm text-slate-700"><Loader2 className="w-4 h-4 animate-spin text-sky-600" /> Marking {batch.done} of {batch.total}…</p>
@@ -166,6 +168,7 @@ export default function SubmissionsModal({ assignment, onClose, onChanged }: Pro
           assignment={assignment}
           submission={grading}
           suggestion={suggestions.get(grading.id) ?? null}
+          allowAi={allowAi}
           onClose={() => setGrading(null)}
           onSaved={() => { setGrading(null); load(); onChanged(); }}
         />

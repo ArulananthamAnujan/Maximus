@@ -244,6 +244,9 @@ or a deleted batch (waiting). So automatic re-placement never undoes an admin's 
 - `assignment_submissions` SELECT and UPDATE "Batch teachers view/grade their students' submissions": `EXISTS (assignment a WHERE a.id = assignment_id AND teaches_student(a.course_id, student_id))` (UPDATE has the same WITH CHECK; the grading guard restricts columns).
 - `lesson_teacher_guides` and `assignment_private` SELECT "Batch teachers read …": `teaches_in_course(course_id)`.
 - `enrollments` DELETE "Course managers remove enrolments": `can_manage_course(course_id)` (replaces the removed any-teacher policy, §6.4).
+- `courses` SELECT "Batch teachers view their courses" and `sections` SELECT "Batch teachers view course weeks":
+  `teaches_in_course(id)` / `teaches_in_course(course_id)`, so a batch teacher's pages work while the course is
+  unpublished (other teachers still cannot see it).
 
 ### 6.4 Legacy policy clean-up
 Early migrations created permissive policies that no later migration drops; permissive policies are
@@ -375,3 +378,15 @@ and AI student tools bypassing batch limits; direct table writes skipping teache
 a batch between courses; schedule data for non-members; former batch teachers keeping edit rights;
 "finished" ignoring uneven spacing; AI marking for batch teachers. All are resolved above, and the
 migration's local tests cover each one.
+
+Decisions made while building the app (2026-12-28):
+- Batch-material links must start with `https://` (the form and `save_batch_lesson` both check). The
+  site is served over https, and browsers block plain `http` content inside it.
+- The grading windows take `allowAi` (default true); "My batches" passes `false`, so batch
+  teachers mark by hand and never see AI suggestions.
+- Before migration 061 is run, the admin and teacher batch pages show "Batches are not set up in the
+  database yet…", the Batches tab does the same, the "Who can see this" control and week-card badges
+  stay hidden, and the student player, due dates and public course page fall back to the course's own
+  dates and lesson list.
+- The public course page reads lesson titles from `course_outline` (lessons stay hidden by RLS),
+  falling back to the old direct read.

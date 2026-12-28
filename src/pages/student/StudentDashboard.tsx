@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { myDueDates } from '../../lib/batches';
 import { safeUrl } from '../../lib/utils';
 import { Link } from 'react-router-dom';
 import {
@@ -38,6 +39,30 @@ function getGreeting(name: string) {
   return `${greeting}, ${name}!`;
 }
 
+/**
+ * The next four assignments due, from both enrolment tables, with due dates moved to the student's
+ * batch timetable (a later batch's dates can be in the future while the course's are past).
+ */
+async function upcomingAssignments(studentId: string): Promise<{ data: Assignment[] }> {
+  const [{ data: legacy }, { data: current }] = await Promise.all([
+    supabase.from('enrollments').select('course_id').eq('student_id', studentId),
+    supabase.from('course_enrollments').select('course_id').eq('user_id', studentId).in('payment_status', ['not_required', 'completed']),
+  ]);
+  const courseIds = [...new Set([...(legacy ?? []), ...(current ?? [])].map(e => e.course_id as string))];
+  if (!courseIds.length) return { data: [] };
+  const [{ data }, due] = await Promise.all([
+    supabase.from('assignments').select('*').in('course_id', courseIds).eq('is_published', true).not('due_date', 'is', null).limit(100),
+    myDueDates(courseIds),
+  ]);
+  const now = Date.now();
+  const list = ((data ?? []) as Assignment[])
+    .map(a => ({ ...a, due_date: due.has(a.id) ? (due.get(a.id) ?? a.due_date) : a.due_date }))
+    .filter(a => a.due_date && Date.parse(a.due_date) >= now)
+    .sort((x, y) => Date.parse(x.due_date as string) - Date.parse(y.due_date as string))
+    .slice(0, 4);
+  return { data: list };
+}
+
 export default function StudentDashboard() {
   const { profile } = useAuth();
   const { data: newEnrollments = [], isLoading: newEnrollmentsLoading } = useMyEnrollments();
@@ -64,17 +89,7 @@ export default function StudentDashboard() {
           .eq('student_id', profile.id)
           .order('enrolled_at', { ascending: false }),
         supabase.from('certificates').select('id', { count: 'exact' }).eq('student_id', profile.id).eq('revoked', false),
-        supabase
-          .from('assignments')
-          .select('*')
-          .in(
-            'course_id',
-            (await supabase.from('enrollments').select('course_id').eq('student_id', profile.id)).data?.map(e => e.course_id) ?? []
-          )
-          .not('due_date', 'is', null)
-          .gte('due_date', new Date().toISOString())
-          .order('due_date', { ascending: true })
-          .limit(4),
+        upcomingAssignments(profile.id),
         supabase.from('announcements').select('*').eq('is_active', true).order('created_at', { ascending: false }).limit(3),
         supabase.from('student_ai_credits').select('token_balance').eq('user_id', profile.id).maybeSingle(),
         supabase

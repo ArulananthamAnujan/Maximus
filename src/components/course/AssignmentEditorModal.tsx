@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import BatchVisibility from '../batches/BatchVisibility';
 import { X, Sparkles, Loader2, Plus, Trash2, ChevronDown, ChevronUp, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import { supabase } from '../../lib/supabase';
@@ -341,6 +342,11 @@ export default function AssignmentEditorModal({ courseId, kind: initialKind, sec
           </div>
         )}
 
+        {assignment && (
+          <div className="px-5 sm:px-6 pb-4">
+            <BatchVisibility courseId={courseId} kind="assignment" id={assignment.id} />
+          </div>
+        )}
         <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-4 border-t border-slate-100 flex-wrap">
           <div className="flex items-center gap-4">
             <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={published} onChange={e => setPublished(e.target.checked)} className="accent-sky-600" /> Visible to students</label>

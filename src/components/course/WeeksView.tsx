@@ -92,8 +92,8 @@ const DOT: Record<string, string> = {
   busy: 'bg-sky-400 animate-pulse',
 };
 
-function Row({ dot, icon, title, meta, action, selected, onClick }: {
-  dot: keyof typeof DOT; icon?: ReactNode; title: string; meta?: ReactNode; action?: ReactNode; selected?: boolean; onClick?: () => void;
+function Row({ dot, icon, title, badge, meta, action, selected, onClick }: {
+  dot: keyof typeof DOT; icon?: ReactNode; title: string; badge?: ReactNode; meta?: ReactNode; action?: ReactNode; selected?: boolean; onClick?: () => void;
 }) {
   return (
     <div className={`flex items-center gap-3 px-4 sm:px-5 py-2.5 ${selected ? 'bg-sky-50' : onClick ? 'hover:bg-slate-50' : ''}`}>
@@ -106,6 +106,7 @@ function Row({ dot, icon, title, meta, action, selected, onClick }: {
       >
         {icon && <span className="text-slate-400 shrink-0">{icon}</span>}
         <span className="truncate">{title}</span>
+        {badge}
       </button>
       {meta && <span className="text-xs text-slate-400 shrink-0 hidden sm:inline">{meta}</span>}
       {action}
@@ -148,6 +149,27 @@ export default function WeeksView(props: Props) {
   const [generating, setGenerating] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState<WsSection | null>(null);
   const [busy, setBusy] = useState(false);
+  // Lessons limited to some batches: lesson id → batch names (empty = hidden from students).
+  // Loaded separately so the workspace still works before the batches update is in the database.
+  const [limited, setLimited] = useState<Map<string, string[]>>(new Map());
+  const lessonKey = ws.sections.flatMap(sec => sec.lessons.map(l => l.id)).join(',');
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const { data: rows, error } = await supabase.from('lessons').select('id').eq('course_id', ws.course.id).eq('batch_limited', true);
+      if (error || !rows?.length) { if (active) setLimited(new Map()); return; }
+      const ids = rows.map(r => r.id as string);
+      const [{ data: links }, { data: names }] = await Promise.all([
+        supabase.from('lesson_batches').select('lesson_id, batch_id').in('lesson_id', ids),
+        supabase.from('course_batches').select('id, name').eq('course_id', ws.course.id),
+      ]);
+      const nameOf = new Map((names ?? []).map(n => [n.id as string, n.name as string]));
+      const map = new Map<string, string[]>(ids.map(id => [id, []]));
+      for (const l of links ?? []) map.get(l.lesson_id as string)?.push(nameOf.get(l.batch_id as string) ?? 'a batch');
+      if (active) setLimited(map);
+    })();
+    return () => { active = false; };
+  }, [ws.course.id, lessonKey]);
 
   const courseId = ws.course.id;
   const totalLessons = ws.sections.reduce((n, s) => n + weekLessons(s, ws).length, 0);
@@ -364,6 +386,12 @@ export default function WeeksView(props: Props) {
                         dot={isBusy ? 'busy' : st === 'ready' ? 'ready' : 'warn'}
                         icon={TYPE_ICON[lesson.type]}
                         title={lesson.title}
+                        badge={limited.has(lesson.id) ? (
+                          <span className={`shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${(limited.get(lesson.id) ?? []).length ? 'bg-violet-100 text-violet-700' : 'bg-amber-100 text-amber-800'}`}
+                            title={(limited.get(lesson.id) ?? []).length ? `Only for ${(limited.get(lesson.id) ?? []).join(', ')}` : 'Limited to batches, but none chosen: hidden from students'}>
+                            {(limited.get(lesson.id) ?? []).length ? (limited.get(lesson.id) ?? []).join(', ') : 'Hidden'}
+                          </span>
+                        ) : undefined}
                         selected={selectedLessonId === lesson.id}
                         onClick={() => props.onSelectLesson(lesson.id)}
                         meta={meta ?? (isBusy ? 'writing notes & slides…' : (

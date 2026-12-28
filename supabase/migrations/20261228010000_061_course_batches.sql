@@ -762,7 +762,7 @@ BEGIN
   END IF;
   IF p_title IS NULL OR length(btrim(p_title)) = 0 THEN RAISE EXCEPTION 'Give the material a title.'; END IF;
   IF p_type IS NULL OR p_type NOT IN ('text', 'video', 'link') THEN RAISE EXCEPTION 'Choose text, a video link or a web link.'; END IF;
-  IF p_type IN ('video', 'link') AND v_url !~* '^https?://' THEN
+  IF p_type IN ('video', 'link') AND v_url !~* '^https://[^[:space:]]+$' THEN
     RAISE EXCEPTION 'Add a link that starts with https://';
   END IF;
   IF COALESCE(cardinality(p_batch_ids), 0) = 0 THEN RAISE EXCEPTION 'Choose at least one batch.'; END IF;
@@ -990,6 +990,14 @@ CREATE POLICY "Enrolled students can view published assignments"
           AND assignment_visible_to_me(id))
     )
   );
+
+-- Batch teachers can open the course and its weeks, published or not
+DROP POLICY IF EXISTS "Batch teachers view their courses" ON courses;
+CREATE POLICY "Batch teachers view their courses"
+  ON courses FOR SELECT TO authenticated USING (teaches_in_course(id));
+DROP POLICY IF EXISTS "Batch teachers view course weeks" ON sections;
+CREATE POLICY "Batch teachers view course weeks"
+  ON sections FOR SELECT TO authenticated USING (teaches_in_course(course_id));
 
 DROP POLICY IF EXISTS "Batch teachers read teacher guides" ON lesson_teacher_guides;
 CREATE POLICY "Batch teachers read teacher guides"

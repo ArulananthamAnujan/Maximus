@@ -90,6 +90,10 @@ const AdminContactMessages = lazy(() => import('./pages/admin/AdminContactMessag
 const AdminFAQs = lazy(() => import('./pages/admin/AdminFAQs'));
 
 const CoAdminDashboard = lazy(() => import('./pages/co-admin/CoAdminDashboard'));
+const CoAdminBatches = lazy(() => import('./pages/co-admin/CoAdminBatches'));
+const AdminBatches = lazy(() => import('./pages/admin/AdminBatches'));
+const OrgBatches = lazy(() => import('./pages/org/OrgBatches'));
+const TeacherBatches = lazy(() => import('./pages/teacher/TeacherBatches'));
 const CoAdminStudents = lazy(() => import('./pages/co-admin/CoAdminStudents'));
 const CoAdminTeachers = lazy(() => import('./pages/co-admin/CoAdminTeachers'));
 const CoAdminEnrollments = lazy(() => import('./pages/co-admin/CoAdminEnrollments'));
@@ -234,6 +238,7 @@ export default function App() {
                 <Route path="/admin/courses" element={<ProtectedRoute role="admin"><AdminCourses /></ProtectedRoute>} />
                 <Route path="/admin/builder" element={<ProtectedRoute role="admin"><AdminCourseBuilder /></ProtectedRoute>} />
                 <Route path="/admin/enrollments" element={<ProtectedRoute role="admin"><AdminEnrollments /></ProtectedRoute>} />
+                <Route path="/admin/batches" element={<ProtectedRoute role="admin"><AdminBatches /></ProtectedRoute>} />
                 <Route path="/admin/payments" element={<ProtectedRoute role="admin"><AdminPayments /></ProtectedRoute>} />
                 <Route path="/admin/certificates" element={<ProtectedRoute role="admin"><AdminCertificates /></ProtectedRoute>} />
                 <Route path="/admin/promo-codes" element={<ProtectedRoute role="admin"><AdminPromoCodes /></ProtectedRoute>} />
@@ -251,6 +256,7 @@ export default function App() {
                 <Route path="/co-admin" element={<ProtectedRoute role="co_admin"><CoAdminDashboard /></ProtectedRoute>} />
                 <Route path="/co-admin/students" element={<ProtectedRoute role="co_admin"><CoAdminStudents /></ProtectedRoute>} />
                 <Route path="/co-admin/teachers" element={<ProtectedRoute role="co_admin"><CoAdminTeachers /></ProtectedRoute>} />
+                <Route path="/co-admin/batches" element={<ProtectedRoute role="co_admin"><CoAdminBatches /></ProtectedRoute>} />
                 <Route path="/co-admin/enrollments" element={<ProtectedRoute role="co_admin"><CoAdminEnrollments /></ProtectedRoute>} />
                 <Route path="/co-admin/certificates" element={<ProtectedRoute role="co_admin"><CoAdminCertificates /></ProtectedRoute>} />
                 <Route path="/co-admin/payments" element={<ProtectedRoute role="co_admin"><CoAdminPayments /></ProtectedRoute>} />
@@ -261,6 +267,7 @@ export default function App() {
                 <Route path="/org/teachers" element={<ProtectedRoute role="org_admin"><OrgTeachers /></ProtectedRoute>} />
                 <Route path="/org/students" element={<ProtectedRoute role="org_admin"><OrgStudents /></ProtectedRoute>} />
                 <Route path="/org/courses" element={<ProtectedRoute role="org_admin"><OrgCourses /></ProtectedRoute>} />
+                <Route path="/org/batches" element={<ProtectedRoute role="org_admin"><OrgBatches /></ProtectedRoute>} />
                 <Route path="/org/builder" element={<ProtectedRoute role="org_admin"><OrgCourseBuilder /></ProtectedRoute>} />
                 <Route path="/org/tokens" element={<ProtectedRoute role="org_admin"><OrgTokens /></ProtectedRoute>} />
                 <Route path="/org/settings" element={<ProtectedRoute role="org_admin"><OrgSettings /></ProtectedRoute>} />
@@ -273,6 +280,7 @@ export default function App() {
                 <Route path="/teacher/quizzes" element={<ProtectedRoute role="teacher"><TeacherQuizzes /></ProtectedRoute>} />
                 <Route path="/teacher/assignments" element={<ProtectedRoute role="teacher"><TeacherAssignments /></ProtectedRoute>} />
                 <Route path="/teacher/students" element={<ProtectedRoute role="teacher"><TeacherStudents /></ProtectedRoute>} />
+                <Route path="/teacher/batches" element={<ProtectedRoute role="teacher"><TeacherBatches /></ProtectedRoute>} />
                 <Route path="/teacher/discussions" element={<ProtectedRoute role="teacher"><TeacherDiscussions /></ProtectedRoute>} />
                 <Route path="/teacher/live-sessions" element={<ProtectedRoute role="teacher"><TeacherLiveSessions /></ProtectedRoute>} />
                 <Route path="/teacher/certificates" element={<ProtectedRoute role="teacher"><TeacherCertificates /></ProtectedRoute>} />

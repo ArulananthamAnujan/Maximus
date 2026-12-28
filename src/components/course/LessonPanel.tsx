@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import BatchVisibility from '../batches/BatchVisibility';
 import {
   X, Pencil, Sparkles, Download, Loader2, Save, Plus, Trash2, ChevronUp, ChevronDown, Wand2, Video, FileText,
 } from 'lucide-react';
@@ -523,6 +524,7 @@ function DetailsTab({ ws, lesson, onChanged, onDeleted }: { ws: Workspace; lesso
         <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={form.is_required} onChange={e => set({ is_required: e.target.checked })} className="accent-sky-600" /> Required to complete the course</label>
         <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={form.is_preview} onChange={e => set({ is_preview: e.target.checked })} className="accent-sky-600" /> Free preview</label>
       </div>
+      <BatchVisibility courseId={ws.course.id} kind="lesson" id={lesson.id} onSaved={() => { onChanged(); }} />
       <LessonActivitiesPanel lessonId={lesson.id} />
       <div className="flex items-center justify-between pt-2 border-t border-slate-100">
         <button type="submit" disabled={saving} className="flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-sky-600 text-white disabled:opacity-60">

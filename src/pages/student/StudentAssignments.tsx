@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { myDueDates } from '../../lib/batches';
 import { FileText, Upload, Clock, CheckCircle2, AlertCircle, Star } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { studentNavItems } from './studentNav';
@@ -47,12 +48,17 @@ export default function StudentAssignments() {
     ]);
 
     const submissionMap = new Map((subRes.data || []).map(s => [s.assignment_id, s]));
-    setAssignments((assignRes.data || []).map(a => ({
+    // Due dates follow the student's batch timetable
+    const due = await myDueDates(courseIds);
+    const list = (assignRes.data || []).map(a => ({
       ...a,
+      due_date: due.has(a.id) ? due.get(a.id) : a.due_date,
       rubric: Array.isArray(a.rubric) ? a.rubric : [],
       resources: Array.isArray(a.resources) ? a.resources : [],
       submission: submissionMap.get(a.id) || null,
-    })) as AssignmentWithSubmission[]);
+    }));
+    list.sort((x, y) => (x.due_date ? Date.parse(x.due_date) : Infinity) - (y.due_date ? Date.parse(y.due_date) : Infinity));
+    setAssignments(list as AssignmentWithSubmission[]);
     setLoading(false);
   };
 

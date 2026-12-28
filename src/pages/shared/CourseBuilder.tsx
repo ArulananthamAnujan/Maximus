@@ -40,6 +40,7 @@ const SubmissionsModal = lazy(() => import('../../components/course/SubmissionsM
 const AICourseGeneratorModal = lazy(() => import('../../components/ai/AICourseGeneratorModal'));
 const LectureVideoModal = lazy(() => import('../../components/ai/LectureVideoModal'));
 const CourseContentStudio = lazy(() => import('../../components/ai/CourseContentStudio'));
+const CourseBatchesPanel = lazy(() => import('../../components/batches/CourseBatchesPanel'));
 const CourseLecturesModal = lazy(() => import('../../components/ai/CourseLecturesModal'));
 
 interface CourseBuilderProps {
@@ -58,7 +59,7 @@ interface CourseCard {
 }
 
 type AssessSub = 'projects' | 'quizzes' | 'exams';
-const TABS: WorkspaceTab[] = ['overview', 'weeks', 'assessments', 'schedule', 'results', 'settings'];
+const TABS: WorkspaceTab[] = ['overview', 'weeks', 'assessments', 'schedule', 'results', 'batches', 'settings'];
 
 const Loading = () => (
   <div className="flex items-center justify-center gap-2 py-16 text-sm text-slate-500"><Loader2 className="w-4 h-4 animate-spin" /> Loading…</div>
@@ -474,6 +475,11 @@ export default function CourseBuilder({ navItems, role }: CourseBuilderProps) {
 
           {tab === 'schedule' && <ScheduleView key={ws.course.id} ws={ws} onSaved={reload} />}
           {tab === 'results' && <ResultsView ws={ws} />}
+          {tab === 'batches' && (
+            <Suspense fallback={<p className="text-sm text-slate-500 py-10 text-center">Loading batches…</p>}>
+              <CourseBatchesPanel key={ws.course.id} courseId={ws.course.id} />
+            </Suspense>
+          )}
           {tab === 'settings' && (
             <CourseSettings courseId={ws.course.id} onSaved={reload}
               onCopy={() => setCopying({ id: ws.course.id, title: ws.course.title, start_date: ws.course.start_date })} />

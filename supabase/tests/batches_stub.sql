@@ -75,6 +75,10 @@ CREATE POLICY "Teachers can grade submissions" ON assignment_submissions FOR UPD
 
 CREATE TABLE flashcards (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), lesson_id uuid REFERENCES lessons(id) ON DELETE CASCADE, course_id uuid, user_id uuid, front text, back text, order_index integer DEFAULT 0);
 ALTER TABLE flashcards ENABLE ROW LEVEL SECURITY;
+-- As on the live site: anyone reads published courses and their weeks; course managers read their own
+ALTER TABLE courses ENABLE ROW LEVEL SECURITY; ALTER TABLE sections ENABLE ROW LEVEL SECURITY;
+CREATE POLICY stub_courses_read ON courses FOR SELECT USING (is_published OR can_manage_course(id));
+CREATE POLICY stub_sections_read ON sections FOR SELECT USING (EXISTS (SELECT 1 FROM courses c WHERE c.id = course_id AND (c.is_published OR can_manage_course(c.id))));
 CREATE POLICY "Students can read flashcards for enrolled courses" ON flashcards FOR SELECT TO authenticated
   USING (EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role IN ('teacher','admin'))
       OR EXISTS (SELECT 1 FROM course_enrollments WHERE user_id = auth.uid() AND course_id = flashcards.course_id AND payment_status IN ('not_required','completed')));

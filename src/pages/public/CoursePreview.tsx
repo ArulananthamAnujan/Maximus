@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { courseOutline } from '../../lib/batches';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   Star, Clock, BookOpen, Users, CheckCircle2, ChevronDown, ChevronUp,
@@ -33,15 +34,18 @@ export default function CoursePreview() {
   useEffect(() => {
     if (!id) return;
     const fetchData = async () => {
-      const [courseRes, sectionsRes] = await Promise.all([
+      const [courseRes, sectionsRes, outline] = await Promise.all([
         supabase.from('courses').select('*, teacher:profiles(full_name, avatar_url, bio)').eq('id', id).maybeSingle(),
         supabase.from('sections').select('*, lessons(id,title,type,duration_minutes,is_preview,order_index)').eq('course_id', id).order('order_index'),
+        // Lesson titles for everyone, without opening the lessons themselves (published courses)
+        courseOutline(id).catch(() => null),
       ]);
       if (courseRes.data) setCourse(courseRes.data as Course);
       if (sectionsRes.data) {
+        const outlineLessons = new Map((outline ?? []).map(o => [o.id, o.lessons]));
         const sorted = sectionsRes.data.map(s => ({
           ...s,
-          lessons: [...(s.lessons || [])].sort((a, b) => a.order_index - b.order_index),
+          lessons: [...(outlineLessons.get(s.id) ?? s.lessons ?? [])].sort((a, b) => a.order_index - b.order_index),
         }));
         setSections(sorted as Section[]);
         if (sorted.length) setExpandedSections(new Set([sorted[0].id]));

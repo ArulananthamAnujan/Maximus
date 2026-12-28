@@ -144,6 +144,15 @@ SELECT CASE WHEN jsonb_array_length(get_course_batches('d0000000-0000-0000-0000-
              AND NOT (get_course_batches('d0000000-0000-0000-0000-000000000001')->>'can_manage')::boolean
   THEN 'PASS batch view limited to their batch and students' ELSE 'FAIL get_course_batches for teacher' END;
 SELECT CASE WHEN jsonb_array_length(my_teaching_batches()) = 1 THEN 'PASS my_teaching_batches lists Batch A' ELSE 'FAIL my_teaching_batches' END;
+RESET ROLE; UPDATE courses SET is_published = false WHERE id = 'd0000000-0000-0000-0000-000000000001'; SET ROLE authenticated;
+SELECT CASE WHEN (SELECT count(*) FROM courses WHERE id = 'd0000000-0000-0000-0000-000000000001') = 1
+             AND (SELECT count(*) FROM sections WHERE course_id = 'd0000000-0000-0000-0000-000000000001') > 0
+  THEN 'PASS batch teacher opens their course and weeks while unpublished' ELSE 'FAIL batch teacher cannot open the unpublished course' END;
+SELECT set_config('test.uid','71000000-0000-0000-0000-000000000002',false);
+SELECT CASE WHEN (SELECT count(*) FROM courses WHERE id = 'd0000000-0000-0000-0000-000000000001') = 0
+  THEN 'PASS other teachers do not see the unpublished course' ELSE 'FAIL other teacher sees the unpublished course' END;
+SELECT set_config('test.uid','71000000-0000-0000-0000-000000000001',false);
+RESET ROLE; UPDATE courses SET is_published = true WHERE id = 'd0000000-0000-0000-0000-000000000001'; SET ROLE authenticated;
 RESET ROLE;
 INSERT INTO assignment_submissions (assignment_id, student_id, content)
   SELECT 'a1000000-0000-0000-0000-000000000001', user_id, 'my work' FROM who;
@@ -188,6 +197,8 @@ DO $$ BEGIN PERFORM save_batch_lesson(NULL, 'd0000000-0000-0000-0000-00000000000
 EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'PASS cannot add materials to a batch they do not teach (%)', SQLERRM; END $$;
 DO $$ BEGIN PERFORM save_batch_lesson(NULL, 'd0000000-0000-0000-0000-000000000001', 'e1000000-0000-0000-0000-000000000001', 'x', 'link', '', 'javascript:alert(1)', ARRAY[(SELECT id FROM course_batches WHERE name='Batch A')]); RAISE NOTICE 'FAIL bad link';
 EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'PASS only https links accepted (%)', SQLERRM; END $$;
+DO $$ BEGIN PERFORM save_batch_lesson(NULL, 'd0000000-0000-0000-0000-000000000001', 'e1000000-0000-0000-0000-000000000001', 'x', 'link', '', 'http://example.com/plain', ARRAY[(SELECT id FROM course_batches WHERE name='Batch A')]); RAISE NOTICE 'FAIL plain http link';
+EXCEPTION WHEN OTHERS THEN RAISE NOTICE 'PASS plain http links refused (%)', SQLERRM; END $$;
 DO $$ BEGIN UPDATE lessons SET title = 'hacked' WHERE title = 'All W1'; IF FOUND THEN RAISE NOTICE 'FAIL batch teacher edited course content'; ELSE RAISE NOTICE 'PASS batch teacher cannot edit course lessons'; END IF; END $$;
 SELECT set_config('test.uid','72000000-0000-0000-0000-000000000001',false);
 DO $$ BEGIN PERFORM delete_batch_lesson((SELECT id FROM lessons WHERE title='Tara extra')); RAISE NOTICE 'FAIL deleted another teacher''s material';

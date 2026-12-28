@@ -25,9 +25,11 @@ interface Props {
   submission: GradableSubmission;
   onClose: () => void;
   onSaved: () => void;
+  /** Offer AI-suggested marks (course staff only). Default true. */
+  allowAi?: boolean;
 }
 
-export default function GradeSubmissionModal({ assignment, submission, suggestion: givenSuggestion, onClose, onSaved }: Props) {
+export default function GradeSubmissionModal({ assignment, submission, suggestion: givenSuggestion, onClose, onSaved, allowAi = true }: Props) {
   const rubric = useMemo(() => assignment.rubric ?? [], [assignment.rubric]);
   const total = assignment.total_points ?? 100;
   const [scores, setScores] = useState<Record<string, number>>(submission.rubric_scores ?? {});
@@ -51,6 +53,7 @@ export default function GradeSubmissionModal({ assignment, submission, suggestio
   useEffect(() => {
     let active = true;
     const use = (s: MarkSuggestion | null) => { if (active && s) { if (ungraded) applySuggestion(s, !submission.feedback); else setSuggestion(s); } };
+    if (!allowAi) return () => { active = false; };
     if (givenSuggestion !== undefined) use(givenSuggestion);
     else loadMarkSuggestion(submission.id).then(use).catch(() => {});
     return () => { active = false; };
@@ -137,7 +140,7 @@ export default function GradeSubmissionModal({ assignment, submission, suggestio
             )}
           </div>
 
-          <div className="flex items-start gap-3 flex-wrap">
+          {allowAi && <div className="flex items-start gap-3 flex-wrap">
             <button onClick={suggest} disabled={suggesting || !submission.content?.trim()} title={submission.content?.trim() ? undefined : 'There is no written answer to mark'}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-sky-300 text-sky-700 bg-white hover:bg-sky-50 disabled:opacity-50">
               {suggesting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} {suggestion ? 'Suggest again' : 'Suggest marks with AI'}
@@ -150,7 +153,7 @@ export default function GradeSubmissionModal({ assignment, submission, suggestio
                 )}
               </div>
             )}
-          </div>
+          </div>}
 
           {rubric.length > 0 ? (
             <div className="space-y-3">
