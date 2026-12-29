@@ -74,7 +74,7 @@ function buildWelcomeEmail(opts: {
     </div>`
     : "";
 
-  const roleLabel = role === "teacher" ? "Teacher" : "Student";
+  const roleLabel = ({ teacher: "Teacher", co_admin: "Co-admin", admin: "Admin", org_admin: "Organisation admin" } as Record<string, string>)[role] ?? "Student";
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -281,9 +281,10 @@ Deno.serve(async (req: Request) => {
     // Upsert profile
     await supabaseAdmin.from("profiles").upsert({ id: userId, email, full_name, role });
 
-    // Enrol in courses if provided
+    // Enrol in courses if provided. Only students are enrolled: a teacher or staff member
+    // enrolled as a learner would count as a student in the course.
     const enrolledCourses: string[] = [];
-    if (Array.isArray(course_ids) && course_ids.length > 0) {
+    if (role === "student" && Array.isArray(course_ids) && course_ids.length > 0) {
       for (const courseId of course_ids) {
         const { error: enrollErr } = await supabaseAdmin.from("course_enrollments").insert({
           user_id: userId,

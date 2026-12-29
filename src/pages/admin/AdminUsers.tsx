@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import {
-  Search, Plus, Download, Trash2, UserCheck, UserX, Shield,
-  GraduationCap, BookOpen, X, Check, ChevronDown,
+  Search, Download, Trash2, UserCheck, UserX, Shield,
+  GraduationCap, BookOpen, X, UserPlus,
 } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { adminNavItems } from './adminNav';
@@ -9,9 +9,8 @@ import { supabase } from '../../lib/supabase';
 import { useToast } from '../../contexts/ToastContext';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import Badge from '../../components/ui/Badge';
+import AddPersonModal, { type AddPersonKind } from '../../components/admin/AddPersonModal';
 import type { Profile } from '../../types';
-
-interface Course { id: string; title: string; category: string; }
 
 const ROLE_COLORS: Record<string, 'error' | 'info' | 'success'> = {
   admin: 'error', teacher: 'info', student: 'success',
@@ -20,14 +19,8 @@ const ROLE_ICONS: Record<string, React.ElementType> = {
   admin: Shield, teacher: BookOpen, student: GraduationCap,
 };
 
-function generatePassword() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#!';
-  return Array.from({ length: 12 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-}
-
 export default function AdminUsers() {
   const [users, setUsers]               = useState<Profile[]>([]);
-  const [courses, setCourses]           = useState<Course[]>([]);
   const [loading, setLoading]           = useState(true);
   const [search, setSearch]             = useState('');
   const [roleFilter, setRoleFilter]     = useState('all');
@@ -36,11 +29,7 @@ export default function AdminUsers() {
   const [editTarget, setEditTarget]     = useState<Profile | null>(null);
   const [editRole, setEditRole]         = useState('');
   const [editName, setEditName]         = useState('');
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newUser, setNewUser]           = useState({ email: '', full_name: '', role: 'student', password: '' });
-  const [selectedCourses, setSelectedCourses] = useState<Set<string>>(new Set());
-  const [creating, setCreating]         = useState(false);
-  const [coursesOpen, setCoursesOpen]   = useState(false);
+  const [adding, setAdding]             = useState<AddPersonKind | null>(null);
   const { toast } = useToast();
 
   const fetchUsers = async () => {
@@ -53,11 +42,6 @@ export default function AdminUsers() {
     if (data) setUsers(data as Profile[]);
     setLoading(false);
   };
-
-  useEffect(() => {
-    supabase.from('courses').select('id, title, category').eq('is_published', true).order('title')
-      .then(({ data }) => { if (data) setCourses(data as Course[]); });
-  }, []);
 
   useEffect(() => { fetchUsers(); }, [search, roleFilter, statusFilter]);
 
@@ -87,44 +71,6 @@ export default function AdminUsers() {
     if (!error) { toast.success(`User ${user.is_active ? 'deactivated' : 'activated'}`); fetchUsers(); }
   };
 
-  const handleCreateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setCreating(true);
-    const { data: { session } } = await supabase.auth.getSession();
-
-    // Use generated password if not provided
-    const password = newUser.password.trim() || generatePassword();
-
-    const res = await fetch(
-      `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/admin-create-user`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session?.access_token}` },
-        body: JSON.stringify({
-          email: newUser.email.trim(),
-          password,
-          full_name: newUser.full_name.trim(),
-          role: newUser.role,
-          course_ids: [...selectedCourses],
-          send_welcome_email: true,
-          temp_password: password,
-        }),
-      }
-    );
-    const result = await res.json();
-    if (!res.ok || result.error) {
-      toast.error(result.error || 'Failed to create user');
-    } else {
-      const enrolled = selectedCourses.size;
-      toast.success(`User created${enrolled > 0 ? ` and enrolled in ${enrolled} course${enrolled !== 1 ? 's' : ''}` : ''}. Welcome email sent.`);
-      setShowCreateModal(false);
-      setNewUser({ email: '', full_name: '', role: 'student', password: '' });
-      setSelectedCourses(new Set());
-      fetchUsers();
-    }
-    setCreating(false);
-  };
-
   const exportCSV = () => {
     const header = 'Name,Email,Role,Status,Created At\n';
     const rows = users.map(u =>
@@ -141,14 +87,6 @@ export default function AdminUsers() {
     admin: users.filter(u => u.role === 'admin').length,
     teacher: users.filter(u => u.role === 'teacher').length,
     student: users.filter(u => u.role === 'student').length,
-  };
-
-  const toggleCourse = (id: string) => {
-    setSelectedCourses(prev => {
-      const n = new Set(prev);
-      if (n.has(id)) n.delete(id); else n.add(id);
-      return n;
-    });
   };
 
   return (
@@ -173,7 +111,7 @@ export default function AdminUsers() {
         </div>
 
         {/* Toolbar */}
-        <div className="flex flex-col sm:flex-row gap-3 justify-between">
+        <div className="flex flex-col lg:flex-row gap-3 justify-between">
           <div className="flex gap-2 flex-1 max-w-2xl flex-wrap">
             <div className="relative flex-1 min-w-48">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -192,12 +130,18 @@ export default function AdminUsers() {
               <option value="inactive">Inactive</option>
             </select>
           </div>
-          <div className="flex gap-2 shrink-0">
+          <div className="flex gap-2 shrink-0 flex-wrap">
             <button onClick={exportCSV} className="flex items-center gap-2 px-4 py-2 text-sm font-medium border border-gray-200 dark:border-navy-600 rounded-lg hover:bg-gray-50 dark:hover:bg-navy-700 transition-colors text-gray-700 dark:text-gray-300">
               <Download className="w-4 h-4" /> Export CSV
             </button>
-            <button onClick={() => setShowCreateModal(true)} className="flex items-center gap-2 btn-primary text-sm py-2">
-              <Plus className="w-4 h-4" /> Add Student
+            <button onClick={() => setAdding('student')} className="flex items-center gap-2 btn-primary text-sm py-2">
+              <GraduationCap className="w-4 h-4" /> Add student
+            </button>
+            <button onClick={() => setAdding('teacher')} className="flex items-center gap-2 btn-primary text-sm py-2">
+              <BookOpen className="w-4 h-4" /> Add teacher
+            </button>
+            <button onClick={() => setAdding('staff')} className="flex items-center gap-2 px-4 py-2 text-sm font-medium border border-gray-200 dark:border-navy-600 rounded-lg hover:bg-gray-50 dark:hover:bg-navy-700 transition-colors text-gray-700 dark:text-gray-300" title="Add a co-admin or admin">
+              <UserPlus className="w-4 h-4" /> Add staff
             </button>
           </div>
         </div>
@@ -318,146 +262,8 @@ export default function AdminUsers() {
         </div>
       )}
 
-      {/* ── Create student modal ───────────────────────────────────────────── */}
-      {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={() => setShowCreateModal(false)} />
-          <div className="relative bg-white dark:bg-navy-800 rounded-2xl shadow-2xl w-full max-w-lg p-6 animate-slide-up max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-5">
-              <div>
-                <h3 className="text-xl font-bold text-gray-900 dark:text-white">Add New Student</h3>
-                <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Student will receive a welcome email with login details</p>
-              </div>
-              <button onClick={() => setShowCreateModal(false)} className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-100 dark:hover:bg-navy-700 transition-colors"><X className="w-5 h-5" /></button>
-            </div>
-
-            <form onSubmit={handleCreateUser} className="space-y-4">
-              {/* Personal details */}
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Full Name <span className="text-red-500">*</span></label>
-                  <input type="text" value={newUser.full_name} onChange={e => setNewUser(u => ({ ...u, full_name: e.target.value }))} className="input-field" placeholder="Jane Smith" required />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Email Address <span className="text-red-500">*</span></label>
-                  <input type="email" value={newUser.email} onChange={e => setNewUser(u => ({ ...u, email: e.target.value }))} className="input-field" placeholder="jane@example.com" required />
-                </div>
-              </div>
-
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                    Password
-                    <span className="ml-1 text-xs text-gray-400 font-normal">(auto-generated if empty)</span>
-                  </label>
-                  <input type="text" value={newUser.password} onChange={e => setNewUser(u => ({ ...u, password: e.target.value }))} className="input-field font-mono text-sm" placeholder="Leave blank to auto-generate" minLength={8} />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Role</label>
-                  <select value={newUser.role} onChange={e => setNewUser(u => ({ ...u, role: e.target.value }))} className="input-field">
-                    <option value="student">Student</option>
-                    <option value="teacher">Teacher</option>
-                    <option value="co_admin">Co-Admin</option>
-                    <option value="admin">Admin</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Course enrolment */}
-              <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                  Enrol in Courses
-                  <span className="ml-1 text-xs text-gray-400 font-normal">(optional)</span>
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => setCoursesOpen(o => !o)}
-                  className="w-full flex items-center justify-between px-3 py-2.5 border border-gray-200 dark:border-navy-600 rounded-xl text-sm text-gray-700 dark:text-gray-300 bg-white dark:bg-navy-700 hover:bg-gray-50 dark:hover:bg-navy-600 transition-colors"
-                >
-                  <span>
-                    {selectedCourses.size === 0 ? 'Select courses to enrol...' : `${selectedCourses.size} course${selectedCourses.size !== 1 ? 's' : ''} selected`}
-                  </span>
-                  <ChevronDown className={`w-4 h-4 text-gray-400 transition-transform ${coursesOpen ? 'rotate-180' : ''}`} />
-                </button>
-
-                {coursesOpen && (
-                  <div className="mt-1.5 border border-gray-200 dark:border-navy-600 rounded-xl overflow-hidden shadow-lg bg-white dark:bg-navy-800 max-h-52 overflow-y-auto">
-                    {courses.map(c => {
-                      const selected = selectedCourses.has(c.id);
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => toggleCourse(c.id)}
-                          className={`w-full flex items-center gap-3 px-4 py-2.5 text-left text-sm transition-colors ${
-                            selected ? 'bg-sky-50 dark:bg-sky-900/20' : 'hover:bg-gray-50 dark:hover:bg-navy-700'
-                          }`}
-                        >
-                          <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center shrink-0 transition-colors ${
-                            selected ? 'border-sky-500 bg-sky-500' : 'border-gray-300 dark:border-navy-500'
-                          }`}>
-                            {selected && <Check className="w-3 h-3 text-white" />}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="font-medium text-gray-900 dark:text-white truncate">{c.title}</p>
-                            {c.category && <p className="text-xs text-gray-400 truncate">{c.category}</p>}
-                          </div>
-                        </button>
-                      );
-                    })}
-                    {courses.length === 0 && (
-                      <p className="text-sm text-gray-400 text-center py-4">No published courses found</p>
-                    )}
-                  </div>
-                )}
-
-                {selectedCourses.size > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {[...selectedCourses].map(id => {
-                      const c = courses.find(c => c.id === id);
-                      if (!c) return null;
-                      return (
-                        <span key={id} className="inline-flex items-center gap-1 px-2 py-0.5 bg-sky-100 dark:bg-sky-900/30 text-sky-700 dark:text-sky-300 text-xs font-medium rounded-full">
-                          {c.title.length > 30 ? c.title.substring(0, 30) + '…' : c.title}
-                          <button type="button" onClick={() => toggleCourse(id)} className="ml-0.5 text-sky-500 hover:text-sky-700">
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Welcome email note */}
-              <div className="rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 p-3 flex items-start gap-2.5">
-                <div className="w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center shrink-0 mt-0.5">
-                  <Check className="w-3 h-3 text-white" />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">Welcome email will be sent automatically</p>
-                  <p className="text-xs text-emerald-600 dark:text-emerald-400 mt-0.5">
-                    The student will receive their login ID (email address) and temporary password to access the platform.
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex gap-3 justify-end pt-2">
-                <button type="button" onClick={() => setShowCreateModal(false)} className="px-4 py-2.5 text-sm font-medium text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-navy-600 rounded-xl hover:bg-gray-50 dark:hover:bg-navy-700 transition-colors">
-                  Cancel
-                </button>
-                <button type="submit" disabled={creating} className="btn-primary text-sm py-2.5 px-6 disabled:opacity-60 flex items-center gap-2">
-                  {creating ? (
-                    <><div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" /> Creating...</>
-                  ) : (
-                    <><GraduationCap className="w-4 h-4" /> Create & Enrol</>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {adding && (
+        <AddPersonModal kind={adding} isAdmin onClose={() => setAdding(null)} onCreated={fetchUsers} />
       )}
 
       <ConfirmDialog
