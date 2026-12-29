@@ -67,6 +67,9 @@ export default function AdminCourses() {
     fetchData();
   };
 
+  // Older databases (before update 065) have no Taka price column
+  const bdColumn = courses.length === 0 || courses.some(c => 'price_bdt' in c);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editCourse) return;
@@ -86,6 +89,8 @@ export default function AdminCourses() {
       is_free: coursePayload.is_free || false,
       is_paid: !coursePayload.is_free && price > 0,
       stripe_payment_link: coursePayload.stripe_payment_link || null,
+      // Taka price (bKash / Nagad / Rocket): only sent once the database has the column
+      ...(bdColumn ? { price_bdt: coursePayload.is_free ? null : (Number(coursePayload.price_bdt) > 0 ? Math.round(Number(coursePayload.price_bdt)) : null) } : {}),
     };
     if (editCourse.id) {
       const { error } = await supabase.from('courses').update(payload).eq('id', editCourse.id);
@@ -152,6 +157,7 @@ export default function AdminCourses() {
                     </td>
                     <td className="px-4 py-3 text-sm font-medium text-gray-900 dark:text-white hidden lg:table-cell">
                       {course.is_free ? 'Free' : `A$${(course.price_amount ?? course.price ?? 0)}`}
+                      {!course.is_free && Number(course.price_bdt ?? 0) > 0 && <span className="block text-xs font-normal text-gray-500">৳{Math.round(Number(course.price_bdt)).toLocaleString('en-IN')}</span>}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1">
@@ -222,8 +228,8 @@ export default function AdminCourses() {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Price (AUD)</label>
-                  <input type="number" min="0" step="0.01" value={editCourse.price_amount ?? editCourse.price ?? ''} onChange={e => { const v = e.target.value === '' ? 0 : Number(e.target.value); setEditCourse(c => ({ ...c!, price: v, price_amount: v })); }} className="input-field" placeholder="0.00" disabled={editCourse.is_free} />
+                  <label htmlFor="ac-price" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">Price (AUD)</label>
+                  <input id="ac-price" type="number" min="0" step="0.01" value={editCourse.price_amount ?? editCourse.price ?? ''} onChange={e => { const v = e.target.value === '' ? 0 : Number(e.target.value); setEditCourse(c => ({ ...c!, price: v, price_amount: v })); }} className="input-field" placeholder="0.00" disabled={editCourse.is_free} />
                 </div>
                 <div className="flex items-end pb-1">
                   <label className="flex items-center gap-2 cursor-pointer">
@@ -232,6 +238,17 @@ export default function AdminCourses() {
                   </label>
                 </div>
               </div>
+              {bdColumn && !editCourse.is_free && (
+                <div>
+                  <label htmlFor="ac-price-bdt" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
+                    Price in Taka <span className="text-gray-400 font-normal">(optional, for bKash / Nagad / Rocket)</span>
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">৳</span>
+                    <input id="ac-price-bdt" type="number" min="0" step="1" value={editCourse.price_bdt ?? ''} onChange={e => setEditCourse(c => ({ ...c!, price_bdt: e.target.value === '' ? null : Number(e.target.value) }))} className="input-field pl-7" placeholder="Not sold in Taka" />
+                  </div>
+                </div>
+              )}
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
                   Assign Teacher <span className="text-gray-400 font-normal">(optional)</span>

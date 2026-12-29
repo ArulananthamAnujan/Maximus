@@ -7,6 +7,8 @@ import { useToast } from '../../contexts/ToastContext';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import Badge from '../../components/ui/Badge';
 import type { Payment } from '../../types';
+import BdPaymentQueue from '../../components/payments/BdPaymentQueue';
+import { formatMoney, formatTaka, isTaka, methodInfo } from '../../lib/bdPayments';
 
 interface PayoutRequest {
   id: string;
@@ -37,7 +39,8 @@ export default function AdminPayments() {
   const [payoutStatusFilter, setPayoutStatusFilter] = useState('requested');
   const [refundTarget, setRefundTarget] = useState<Payment | null>(null);
   const [refunding, setRefunding] = useState(false);
-  const [tab, setTab] = useState<'payments' | 'payouts'>('payments');
+  const [tab, setTab] = useState<'payments' | 'bangladesh' | 'payouts'>('payments');
+  const [bdPending, setBdPending] = useState(0);
   const [processingPayout, setProcessingPayout] = useState<string | null>(null);
   const { toast } = useToast();
 
@@ -71,6 +74,11 @@ export default function AdminPayments() {
 
   useEffect(() => { fetchPayments(); }, [statusFilter]);
   useEffect(() => { fetchPayouts(); }, [payoutStatusFilter]);
+  // How many Bangladesh payments are waiting, for the tab badge (no table before update 065)
+  useEffect(() => {
+    supabase.from('manual_payments').select('id', { count: 'exact', head: true }).eq('status', 'pending')
+      .then(({ count, error }) => { if (!error) setBdPending(count ?? 0); });
+  }, []);
 
   const handleRefund = async () => {
     if (!refundTarget) return;
@@ -96,7 +104,10 @@ export default function AdminPayments() {
 
   const statusColors: Record<string, 'success' | 'warning' | 'error' | 'default'> = { completed: 'success', pending: 'warning', refunded: 'info' as 'default', failed: 'error' };
 
-  const totalRevenue = payments.filter(p => p.status === 'completed').reduce((sum, p) => sum + p.amount, 0);
+  // Card payments are in AUD and Bangladesh payments in Taka: never add them together
+  const completed = payments.filter(p => p.status === 'completed');
+  const totalRevenue = completed.filter(p => !isTaka(p.currency)).reduce((sum, p) => sum + Number(p.amount), 0);
+  const totalTaka = completed.filter(p => isTaka(p.currency)).reduce((sum, p) => sum + Number(p.amount), 0);
   const pendingPayoutTotal = payouts.filter(p => p.status === 'requested').reduce((sum, p) => sum + p.amount_cents, 0);
 
   const filtered = payments.filter(p => {
@@ -118,7 +129,7 @@ export default function AdminPayments() {
         {/* Summary stats */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
           {[
-            { label: 'Total Revenue', value: `A$${totalRevenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`, color: 'text-emerald-600', icon: DollarSign },
+            { label: 'Total Revenue', value: `A$${totalRevenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`, extra: totalTaka > 0 ? `+ ${formatTaka(totalTaka)}` : '', color: 'text-emerald-600', icon: DollarSign },
             { label: 'Total Transactions', value: payments.length.toString(), color: 'text-gray-900 dark:text-white', icon: TrendingUp },
             { label: 'Refunds Issued', value: payments.filter(p => p.status === 'refunded').length.toString(), color: 'text-red-500', icon: RefreshCw },
             { label: 'Pending Payouts', value: fmt(pendingPayoutTotal), color: 'text-amber-600', icon: Clock },
@@ -129,16 +140,20 @@ export default function AdminPayments() {
                 <p className="text-sm text-gray-500 dark:text-gray-400">{stat.label}</p>
               </div>
               <p className={`text-2xl font-bold font-playfair ${stat.color}`}>{stat.value}</p>
+              {'extra' in stat && stat.extra && <p className="text-sm font-semibold text-emerald-600 mt-0.5">{stat.extra}</p>}
             </div>
           ))}
         </div>
 
         {/* Tabs */}
         <div className="flex gap-1 p-1 bg-gray-100 dark:bg-navy-800 rounded-xl w-fit">
-          {(['payments', 'payouts'] as const).map(t => (
+          {(['payments', 'bangladesh', 'payouts'] as const).map(t => (
             <button key={t} onClick={() => setTab(t)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all capitalize ${tab === t ? 'bg-white dark:bg-navy-700 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400'}`}>
-              {t}
+              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${tab === t ? 'bg-white dark:bg-navy-700 text-gray-900 dark:text-white shadow-sm' : 'text-gray-500 dark:text-gray-400'}`}>
+              {t === 'payments' ? 'Payments' : t === 'bangladesh' ? 'bKash / Nagad / Rocket' : 'Payouts'}
+              {t === 'bangladesh' && bdPending > 0 && (
+                <span className="ml-2 bg-amber-500 text-white text-xs px-1.5 py-0.5 rounded-full">{bdPending}</span>
+              )}
               {t === 'payouts' && payouts.filter(p => p.status === 'requested').length > 0 && (
                 <span className="ml-2 bg-amber-500 text-white text-xs px-1.5 py-0.5 rounded-full">{payouts.filter(p => p.status === 'requested').length}</span>
               )}
@@ -192,7 +207,8 @@ export default function AdminPayments() {
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-600 dark:text-gray-300 hidden md:table-cell">{course?.title || '—'}</td>
                           <td className="px-4 py-3">
-                            <p className="font-semibold text-gray-900 dark:text-white text-sm">A${payment.amount.toFixed(2)}</p>
+                            <p className="font-semibold text-gray-900 dark:text-white text-sm">{formatMoney(Number(payment.amount), payment.currency)}</p>
+                            {payment.payment_method && <p className="text-xs text-gray-400">{methodInfo(payment.payment_method)?.label ?? payment.payment_method}{payment.reference ? ` · ${payment.reference}` : ''}</p>}
                             {payment.discount_percent > 0 && <p className="text-xs text-emerald-500">{payment.discount_percent}% off ({payment.promo_code})</p>}
                           </td>
                           <td className="px-4 py-3 hidden sm:table-cell">
@@ -221,6 +237,9 @@ export default function AdminPayments() {
             </div>
           </>
         )}
+
+        {/* Bangladesh payments to check */}
+        {tab === 'bangladesh' && <BdPaymentQueue onPendingCount={setBdPending} onApproved={fetchPayments} />}
 
         {/* Payouts tab */}
         {tab === 'payouts' && (
@@ -322,7 +341,7 @@ export default function AdminPayments() {
         )}
       </div>
 
-      <ConfirmDialog isOpen={!!refundTarget} title="Process Refund" message={`Issue a refund of A$${refundTarget?.amount.toFixed(2)} to the student?`} variant="warning" onConfirm={handleRefund} onCancel={() => setRefundTarget(null)} confirmText={refunding ? 'Processing...' : 'Issue Refund'} />
+      <ConfirmDialog isOpen={!!refundTarget} title="Process Refund" message={refundTarget ? `Mark ${formatMoney(Number(refundTarget.amount), refundTarget.currency)} as refunded?${isTaka(refundTarget.currency) ? ' Send the money back through the wallet app yourself; this only records it.' : ''}` : ''} variant="warning" onConfirm={handleRefund} onCancel={() => setRefundTarget(null)} confirmText={refunding ? 'Processing...' : 'Issue Refund'} />
     </DashboardLayout>
   );
 }

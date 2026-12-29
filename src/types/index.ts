@@ -40,6 +40,8 @@ export interface Course {
   stripe_payment_link: string | null;
   is_paid: boolean;
   price_amount: number;
+  /** Price in Bangladeshi Taka, for bKash / Nagad / Rocket. Not sold in Taka when empty. */
+  price_bdt?: number | null;
   preview_enabled: boolean;
   created_at: string;
   updated_at: string;
@@ -220,6 +222,10 @@ export interface Payment {
   discount_percent: number;
   status: 'pending' | 'completed' | 'refunded' | 'failed';
   created_at: string;
+  /** bkash / nagad / rocket for Bangladesh payments; empty for card payments */
+  payment_method?: string | null;
+  /** The wallet transaction ID for Bangladesh payments */
+  reference?: string | null;
   student?: Profile;
   course?: Course;
 }

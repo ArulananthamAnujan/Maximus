@@ -4,6 +4,7 @@ import { Search, Filter, BookOpen, Star, Clock, Users, CheckCircle2, Lock } from
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { studentNavItems } from './studentNav';
 import { supabase } from '../../lib/supabase';
+import { formatTaka } from '../../lib/bdPayments';
 import { useAuth } from '../../contexts/AuthContext';
 import { useEnrollInFreeCourse, useMyEnrollments } from '../../hooks/useProgress';
 import ProgressBar from '../../components/ui/ProgressBar';
@@ -90,7 +91,7 @@ export default function StudentCourses() {
 
       let coursesQuery = supabase
         .from('courses')
-        .select('id,title,short_description,thumbnail_url,price,price_amount,is_free,is_paid,category,level,rating,duration_hours,total_lessons,total_students,stripe_payment_link,org_id,is_published,teacher:profiles!teacher_id(full_name)')
+        .select('*,teacher:profiles!teacher_id(full_name)')
         .eq('is_archived', false)
         .order('created_at', { ascending: false });
 
@@ -289,6 +290,7 @@ export default function StudentCourses() {
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-lg text-navy-900 dark:text-white">
                           {effectivelyFree ? (isOrgCourse && !isFree ? 'Included' : 'Free') : `A$${price.toFixed(2)}`}
+                          {!effectivelyFree && Number(course.price_bdt ?? 0) > 0 && <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">or {formatTaka(Number(course.price_bdt))}</span>}
                         </span>
                         <button
                           onClick={() => handleEnroll(course.id, course)}

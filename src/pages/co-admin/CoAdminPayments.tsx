@@ -3,12 +3,17 @@ import { Search, CreditCard } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { coAdminNavItems } from './coAdminNav';
 import { supabase } from '../../lib/supabase';
+import BdPaymentQueue from '../../components/payments/BdPaymentQueue';
+import { formatMoney, methodInfo } from '../../lib/bdPayments';
 
 interface PaymentRow {
   id: string;
   status: string;
   created_at: string;
   stripe_payment_id: string;
+  amount: number;
+  currency: string | null;
+  payment_method?: string | null;
   student?: { full_name: string; email: string };
   course?: { title: string };
 }
@@ -25,18 +30,21 @@ export default function CoAdminPayments() {
   const [loading, setLoading]   = useState(true);
   const [search, setSearch]     = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [bdPending, setBdPending] = useState(0);
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     const fetch = async () => {
+      // payment_method only exists after database update 065, so it is read with '*'
       const { data } = await supabase
         .from('payments')
-        .select('id,status,created_at,stripe_payment_id,student:profiles(full_name,email),course:courses(title)')
+        .select('*,student:profiles(full_name,email),course:courses(title)')
         .order('created_at', { ascending: false });
       if (data) setPayments(data as unknown as PaymentRow[]);
       setLoading(false);
     };
     fetch();
-  }, []);
+  }, [reload]);
 
   const filtered = payments.filter(p => {
     const matchesStatus = statusFilter === 'all' || p.status === statusFilter;
@@ -51,6 +59,15 @@ export default function CoAdminPayments() {
   return (
     <DashboardLayout navItems={coAdminNavItems} title="Payments" subtitle={`${filtered.length} transactions`}>
       <div className="space-y-4">
+        <section aria-labelledby="bd-queue-title" className="space-y-3">
+          <h2 id="bd-queue-title" className="font-semibold text-gray-900 dark:text-white">
+            bKash / Nagad / Rocket payments to check
+            {bdPending > 0 && <span className="ml-2 bg-amber-500 text-white text-xs px-1.5 py-0.5 rounded-full align-middle">{bdPending}</span>}
+          </h2>
+          <BdPaymentQueue onPendingCount={setBdPending} onApproved={() => setReload(n => n + 1)} />
+        </section>
+
+        <h2 className="font-semibold text-gray-900 dark:text-white pt-2">All payments</h2>
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
@@ -80,6 +97,7 @@ export default function CoAdminPayments() {
                   <tr className="border-b border-gray-100 dark:border-navy-700 bg-gray-50 dark:bg-navy-900/40">
                     <th className="text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide px-4 py-3">Student</th>
                     <th className="text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide px-4 py-3">Course</th>
+                    <th className="text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide px-4 py-3">Amount</th>
                     <th className="text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide px-4 py-3">Status</th>
                     <th className="text-left text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide px-4 py-3">Date</th>
                   </tr>
@@ -92,6 +110,10 @@ export default function CoAdminPayments() {
                         <p className="text-xs text-gray-400">{p.student?.email}</p>
                       </td>
                       <td className="px-4 py-3 text-gray-700 dark:text-gray-300 max-w-[200px] truncate">{p.course?.title || '—'}</td>
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-gray-900 dark:text-white">{formatMoney(Number(p.amount ?? 0), p.currency)}</p>
+                        {p.payment_method && <p className="text-xs text-gray-400">{methodInfo(p.payment_method)?.label ?? p.payment_method}</p>}
+                      </td>
                       <td className="px-4 py-3">
                         <span className={`text-xs font-semibold px-2 py-0.5 rounded-full capitalize ${STATUS_COLORS[p.status] || 'bg-gray-100 text-gray-600'}`}>
                           {p.status}

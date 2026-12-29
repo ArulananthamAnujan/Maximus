@@ -22,9 +22,11 @@ interface Form {
   thumbnail_url: string;
   is_free: boolean;
   price: number;
+  /** Taka price for bKash / Nagad / Rocket; 0 = not sold in Taka */
+  price_bdt: number;
 }
 
-const EMPTY: Form = { title: '', short_description: '', description: '', category: '', level: 'beginner', thumbnail_url: '', is_free: true, price: 0 };
+const EMPTY: Form = { title: '', short_description: '', description: '', category: '', level: 'beginner', thumbnail_url: '', is_free: true, price: 0, price_bdt: 0 };
 
 export default function CourseSettings({ courseId, onSaved, onCopy }: Props) {
   const [form, setForm] = useState<Form>(EMPTY);
@@ -32,11 +34,13 @@ export default function CourseSettings({ courseId, onSaved, onCopy }: Props) {
   const [saving, setSaving] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
   const [newCategory, setNewCategory] = useState<string | null>(null);
+  // Older databases (before update 065) have no Taka price column
+  const [bdColumn, setBdColumn] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     Promise.all([
-      supabase.from('courses').select('title, short_description, description, category, level, thumbnail_url, is_free, price, price_amount').eq('id', courseId).maybeSingle(),
+      supabase.from('courses').select('*').eq('id', courseId).maybeSingle(),
       supabase.from('course_categories').select('name').eq('is_active', true).order('sort_order'),
     ]).then(([course, cats]) => {
       if (cancelled) return;
@@ -46,7 +50,9 @@ export default function CourseSettings({ courseId, onSaved, onCopy }: Props) {
           title: c.title ?? '', short_description: c.short_description ?? '', description: c.description ?? '',
           category: c.category ?? '', level: c.level ?? 'beginner', thumbnail_url: c.thumbnail_url ?? '',
           is_free: c.is_free !== false && !(Number(c.price_amount ?? c.price) > 0), price: Number(c.price_amount ?? c.price ?? 0),
+          price_bdt: Number(c.price_bdt ?? 0),
         });
+        setBdColumn('price_bdt' in c);
       }
       setCategories((cats.data ?? []).map(r => r.name));
       setLoaded(true);
@@ -84,6 +90,7 @@ export default function CourseSettings({ courseId, onSaved, onCopy }: Props) {
       is_paid: !form.is_free,
       price,
       price_amount: price,
+      ...(bdColumn ? { price_bdt: !form.is_free && form.price_bdt > 0 ? Math.round(form.price_bdt) : null } : {}),
     }).eq('id', courseId);
     setSaving(false);
     if (error) { toast.error('Could not save the course details.'); return; }
@@ -174,6 +181,16 @@ export default function CourseSettings({ courseId, onSaved, onCopy }: Props) {
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">$</span>
                 <NumberInput id="cs-price" min={0} step="0.01" value={form.price || ''} onChange={n => set('price', n)} className="input-field pl-7" placeholder="0.00" />
               </div>
+            </div>
+          )}
+          {!form.is_free && bdColumn && (
+            <div>
+              <label htmlFor="cs-price-bdt" className="block text-xs font-semibold text-slate-600 mb-1.5">Price in Taka <span className="font-normal text-slate-400">(optional)</span></label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">৳</span>
+                <NumberInput id="cs-price-bdt" min={0} step="1" value={form.price_bdt || ''} onChange={n => set('price_bdt', n)} className="input-field pl-7" placeholder="Not sold in Taka" />
+              </div>
+              <p className="text-xs text-slate-400 mt-1">Lets students in Bangladesh pay by bKash, Nagad or Rocket. Set the numbers in Settings.</p>
             </div>
           )}
         </section>

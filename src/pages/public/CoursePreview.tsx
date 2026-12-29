@@ -13,6 +13,8 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useHasCourseAccess } from '../../hooks/useAccess';
 import { useEnrollInFreeCourse } from '../../hooks/useProgress';
 import { toast as sonnerToast } from 'sonner';
+import BdPayModal from '../../components/payments/BdPayModal';
+import { formatTaka, loadBdSettings, methodInfo, myLatestManualPayment, type BdSettings, type ManualPayment } from '../../lib/bdPayments';
 import type { Course, Section } from '../../types';
 
 export default function CoursePreview() {
@@ -25,6 +27,9 @@ export default function CoursePreview() {
   const [discount, setDiscount] = useState(0);
   const [appliedPromo, setAppliedPromo] = useState('');
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [bdSettings, setBdSettings] = useState<BdSettings | null>(null);
+  const [myBd, setMyBd] = useState<ManualPayment | null>(null);
+  const [showBd, setShowBd] = useState(false);
   const { user, profile } = useAuth();
   const navigate = useNavigate();
 
@@ -54,6 +59,21 @@ export default function CoursePreview() {
     };
     fetchData();
   }, [id]);
+
+  // Bangladesh payments: the school's bKash / Nagad / Rocket numbers, and this student's latest
+  // Taka payment for the course (waiting to be checked, or not accepted)
+  useEffect(() => { loadBdSettings().then(setBdSettings).catch(() => setBdSettings(null)); }, []);
+  const refreshMyBd = () => {
+    if (!user || !id) { setMyBd(null); return; }
+    myLatestManualPayment(id, user.id).then(setMyBd).catch(() => setMyBd(null));
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(refreshMyBd, [user?.id, id]);
+
+  const openBdPay = () => {
+    if (!user || !profile) { navigate('/login'); return; }
+    setShowBd(true);
+  };
 
   const applyPromo = async () => {
     if (!promoCode) return;
@@ -145,6 +165,9 @@ export default function CoursePreview() {
   const price = Number(course?.price_amount ?? course?.price ?? 0);
   const isFree = course?.is_free || price === 0;
   const finalPrice = price * (1 - discount / 100);
+  const priceBdt = Number(course?.price_bdt ?? 0);
+  const bdOffered = priceBdt > 0 && !!bdSettings && bdSettings.accounts.length > 0;
+  const bdLabels = (bdSettings?.accounts ?? []).map(a => methodInfo(a.method)?.label).filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' or $1');
 
   if (loading) {
     return (
@@ -204,6 +227,19 @@ export default function CoursePreview() {
       );
     }
 
+    if (!isFree && myBd?.status === 'pending') {
+      return (
+        <div className="py-3 px-4 bg-amber-50 border border-amber-200 rounded-xl">
+          <p className="text-amber-800 font-semibold text-sm">We are checking your payment</p>
+          <p className="text-amber-700 text-xs mt-1">
+            {methodInfo(myBd.method)?.label} · {formatTaka(myBd.amount)} · TrxID <span className="font-mono">{myBd.transaction_id}</span>
+            {' · '}sent {new Date(myBd.created_at).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}
+          </p>
+          <p className="text-amber-700 text-xs mt-1">The course opens in My Courses as soon as it is confirmed.</p>
+        </div>
+      );
+    }
+
     if (isFree) {
       return (
         <div>
@@ -237,7 +273,20 @@ export default function CoursePreview() {
               {discount}% off
             </span>
           )}
+          {bdOffered && (
+            <p className="mt-1.5 text-sm text-slate-600">
+              or <strong className="text-slate-900">{formatTaka(Math.round(priceBdt * (100 - discount) / 100))}</strong> with {bdLabels}
+            </p>
+          )}
         </div>
+
+        {myBd?.status === 'rejected' && (
+          <div className="mb-4 py-2.5 px-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-700">
+            <p className="font-semibold">Your {methodInfo(myBd.method)?.label} payment (TrxID <span className="font-mono">{myBd.transaction_id}</span>) was not accepted.</p>
+            {myBd.review_note && <p className="mt-0.5">{myBd.review_note}</p>}
+            <p className="mt-0.5">You can send it again below.</p>
+          </div>
+        )}
 
         {/* Buy Now button */}
         <button
@@ -248,9 +297,18 @@ export default function CoursePreview() {
           {checkoutLoading ? (
             <><div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" /><span>Redirecting...</span></>
           ) : (
-            <><ShoppingCart className="w-5 h-5 shrink-0" /><span>Enrol Now</span></>
+            <><ShoppingCart className="w-5 h-5 shrink-0" /><span>{bdOffered ? 'Enrol Now · pay by card' : 'Enrol Now'}</span></>
           )}
         </button>
+
+        {bdOffered && (
+          <button
+            onClick={openBdPay}
+            className="w-full -mt-2 mb-4 py-3 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2"
+          >
+            <span aria-hidden="true">৳</span> Pay in Taka with {bdLabels}
+          </button>
+        )}
 
         {/* Promo code */}
         <div className="flex gap-2 mb-3">
@@ -419,6 +477,16 @@ export default function CoursePreview() {
       </div>
       <PublicFooter />
 
+      {showBd && course && user && bdSettings && priceBdt > 0 && (
+        <BdPayModal
+          course={{ id: course.id, title: course.title, price_bdt: priceBdt }}
+          userId={user.id}
+          settings={bdSettings}
+          promo={appliedPromo && discount > 0 ? { code: appliedPromo, percent: discount } : null}
+          onClose={() => setShowBd(false)}
+          onSubmitted={refreshMyBd}
+        />
+      )}
       {showPaymentModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 relative">

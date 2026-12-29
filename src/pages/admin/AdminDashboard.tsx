@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { adminNavItems } from './adminNav';
 import { supabase } from '../../lib/supabase';
+import { formatTaka, isTaka } from '../../lib/bdPayments';
 import { DashboardStatSkeleton } from '../../components/ui/LoadingSkeleton';
 import type { ActivityLog } from '../../types';
 
@@ -12,6 +13,8 @@ interface Stats {
   totalCourses: number;
   totalEnrollments: number;
   totalRevenue: number;
+  /** Bangladesh (bKash / Nagad / Rocket) payments, kept apart from AUD */
+  totalTaka: number;
   totalCertificates: number;
   activeStudents: number;
   publishedCourses: number;
@@ -40,13 +43,16 @@ export default function AdminDashboard() {
         // Both enrolment tables: the older one, and the one the website and payments use
         supabase.from('enrollments').select('student_id, course_id, enrolled_at'),
         supabase.from('course_enrollments').select('user_id, course_id, enrolled_at').in('payment_status', ['not_required', 'completed']),
-        supabase.from('payments').select('amount, status, created_at').eq('status', 'completed'),
+        supabase.from('payments').select('amount, currency, status, created_at').eq('status', 'completed'),
         supabase.from('certificates').select('id, issued_at', { count: 'exact' }).eq('revoked', false),
         supabase.from('activity_logs').select('id, action, entity_type, details, created_at, user:profiles(full_name, email, role)').order('created_at', { ascending: false }).limit(10),
-        supabase.from('payments').select('amount, created_at').eq('status', 'completed').gte('created_at', thirtyDaysAgo.toISOString()),
+        supabase.from('payments').select('amount, currency, created_at').eq('status', 'completed').gte('created_at', thirtyDaysAgo.toISOString()),
       ]);
 
-      const revenue = paymentsRes.data?.reduce((sum, p) => sum + (p.amount || 0), 0) || 0;
+      // Card payments are AUD; Bangladesh payments are Taka and are never added to them
+      const audPayments = (paymentsRes.data ?? []).filter(p => !isTaka(p.currency));
+      const revenue = audPayments.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+      const totalTaka = (paymentsRes.data ?? []).filter(p => isTaka(p.currency)).reduce((sum, p) => sum + Number(p.amount || 0), 0);
       const publishedCourses = coursesRes.data?.filter(c => c.is_published).length || 0;
       const activeStudents = usersRes.data?.filter(u => u.role === 'student' && u.is_active).length || 0;
 
@@ -65,7 +71,7 @@ export default function AdminDashboard() {
         users: recent((usersRes.data ?? []).map(u => u.created_at)),
         courses: recent((coursesRes.data ?? []).map(c => c.created_at)),
         enrolments: recent([...enrolments.values()]),
-        revenue: (paymentsRes.data ?? []).filter(p => p.created_at && Date.parse(p.created_at) >= since).reduce((sum, p) => sum + (p.amount || 0), 0),
+        revenue: audPayments.filter(p => p.created_at && Date.parse(p.created_at) >= since).reduce((sum, p) => sum + Number(p.amount || 0), 0),
         certificates: recent((certsRes.data ?? []).map(c => c.issued_at)),
         students: recent((usersRes.data ?? []).filter(u => u.role === 'student').map(u => u.created_at)),
       });
@@ -75,6 +81,7 @@ export default function AdminDashboard() {
         totalCourses: coursesRes.count || 0,
         totalEnrollments: enrolments.size,
         totalRevenue: revenue,
+        totalTaka,
         totalCertificates: certsRes.count || 0,
         activeStudents,
         publishedCourses,
@@ -89,9 +96,9 @@ export default function AdminDashboard() {
         const key = d.toISOString().slice(0, 10);
         dailyRevenue[key] = 0;
       }
-      (recentPaymentsRes.data || []).forEach(p => {
+      (recentPaymentsRes.data || []).filter(p => !isTaka(p.currency)).forEach(p => {
         const key = p.created_at.slice(0, 10);
-        if (dailyRevenue[key] !== undefined) dailyRevenue[key] += p.amount;
+        if (dailyRevenue[key] !== undefined) dailyRevenue[key] += Number(p.amount);
       });
       setRevenueData(Object.entries(dailyRevenue).map(([date, amount]) => ({ date, amount })));
 
@@ -104,7 +111,7 @@ export default function AdminDashboard() {
     { title: 'Total Users', value: stats.totalUsers.toLocaleString(), icon: Users, color: 'bg-blue-500', change: recentCounts ? `${recentCounts.users} new` : '', href: '/admin/users' },
     { title: 'Total Courses', value: stats.totalCourses.toLocaleString(), icon: BookOpen, color: 'bg-amber-500', change: recentCounts ? `${recentCounts.courses} new` : '', href: '/admin/courses' },
     { title: 'Total Enrolments', value: stats.totalEnrollments.toLocaleString(), icon: GraduationCap, color: 'bg-green-500', change: recentCounts ? `${recentCounts.enrolments} new` : '', href: '/admin/enrollments' },
-    { title: 'Total Revenue', value: `A$${stats.totalRevenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`, icon: DollarSign, color: 'bg-emerald-600', change: recentCounts ? `A$${recentCounts.revenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}` : '', href: '/admin/payments' },
+    { title: 'Total Revenue', value: `A$${stats.totalRevenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}`, icon: DollarSign, color: 'bg-emerald-600', change: recentCounts ? `A$${recentCounts.revenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}${stats.totalTaka > 0 ? ` · ${formatTaka(stats.totalTaka)} in Taka (all time)` : ''}` : '', href: '/admin/payments' },
     { title: 'Certificates Issued', value: stats.totalCertificates.toLocaleString(), icon: Award, color: 'bg-gold-500', change: recentCounts ? `${recentCounts.certificates} issued` : '', href: '/admin/certificates' },
     { title: 'Active Students', value: stats.activeStudents.toLocaleString(), icon: UserCheck, color: 'bg-teal-500', change: recentCounts ? `${recentCounts.students} joined` : '', href: '/admin/users' },
   ] : [];
@@ -152,7 +159,7 @@ export default function AdminDashboard() {
             <div className="p-5 border-b border-gray-100 dark:border-navy-700 flex items-center justify-between">
               <div>
                 <h2 className="font-semibold text-gray-900 dark:text-white">Revenue — Last 30 Days</h2>
-                <p className="text-xs text-gray-400 mt-0.5">Daily completed payment totals</p>
+                <p className="text-xs text-gray-400 mt-0.5">Daily completed card payments (AUD)</p>
               </div>
               {stats && (
                 <div className="text-right">
@@ -160,6 +167,7 @@ export default function AdminDashboard() {
                     A${stats.totalRevenue.toLocaleString('en-AU', { minimumFractionDigits: 2 })}
                   </p>
                   <p className="text-xs text-green-500">Total revenue</p>
+                  {stats.totalTaka > 0 && <p className="text-xs text-gray-500">+ {formatTaka(stats.totalTaka)} by bKash / Nagad / Rocket</p>}
                 </div>
               )}
             </div>
