@@ -562,6 +562,29 @@ export default function StudentCoursePlayer({ preview = false, navItems, backTo 
     );
   }
 
+  // Students can only open the weeks of a published, active course. If the school unpublishes or
+  // archives a course they are enrolled in, say so instead of showing an empty course.
+  // A student cannot read an unpublished or archived course at all, so "enrolled but no course
+  // row" means the same thing.
+  if (!preview && profile?.role === 'student' && hasAccess && (!course || !course.is_published || course.is_archived)) {
+    return (
+      <DashboardLayout navItems={nav} title={course?.title || 'Course not open'} subtitle="">
+        <div className="flex flex-col items-center justify-center py-20 text-center">
+          <div className="w-20 h-20 rounded-2xl bg-gray-100 dark:bg-navy-800 flex items-center justify-center mb-5">
+            <CalendarClock className="w-10 h-10 text-gray-300 dark:text-navy-600" />
+          </div>
+          <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">This course is not open right now</h3>
+          <p className="text-gray-500 dark:text-gray-400 mb-6 max-w-md">
+            {course?.is_archived
+              ? 'The school has closed this course. Your progress, marks and any certificate you earned are kept.'
+              : 'The school has taken this course offline for a while, usually to update it. Your progress and marks are kept, and you can carry on when it opens again.'}
+          </p>
+          <Link to="/student/courses" className="btn-outline">Back to my courses</Link>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
   const CourseSidebar = () => (
     <div className="flex flex-col h-full">
       <div className="p-4 bg-gray-50 dark:bg-navy-900/60 border-b border-gray-100 dark:border-navy-700 shrink-0">

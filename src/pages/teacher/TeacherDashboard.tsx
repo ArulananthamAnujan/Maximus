@@ -6,6 +6,7 @@ import { teacherNavItems } from './teacherNav';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { DashboardStatSkeleton } from '../../components/ui/LoadingSkeleton';
+import { myTeachingBatches, type TeachingBatch } from '../../lib/batches';
 import type { Course, Assignment, LiveSession } from '../../types';
 
 interface RecentSubmission {
@@ -19,6 +20,7 @@ export default function TeacherDashboard() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [totalStudents, setTotalStudents] = useState(0);
   const [pendingGrades, setPendingGrades] = useState(0);
+  const [pendingHref, setPendingHref] = useState('/teacher/assignments');
   const [assignments, setAssignments] = useState<Assignment[]>([]);
   const [liveSessions, setLiveSessions] = useState<LiveSession[]>([]);
   const [recentSubmissions, setRecentSubmissions] = useState<RecentSubmission[]>([]);
@@ -37,76 +39,91 @@ export default function TeacherDashboard() {
     setLoadingCourses(true);
     setLoadingActivity(true);
 
-    supabase
-      .from('courses')
-      .select('id, title, thumbnail_url, total_students, category, is_published, is_archived, created_at')
-      .eq('teacher_id', teacherId)
-      .eq('is_archived', false)
-      .order('created_at', { ascending: false })
-      .then(({ data }) => {
-        const list = (data || []) as Course[];
-        setCourses(list);
-        setLoadingCourses(false);
+    // Courses the teacher owns, plus courses where they only teach a batch: work from their
+    // batch students counts towards "Pending grades" too (row-level security limits it to
+    // the students in their batches).
+    const pendingCount = (courseIds: string[]) => courseIds.length === 0
+      ? Promise.resolve(0)
+      : supabase
+          .from('assignment_submissions')
+          // The course filter needs the assignment joined in; without it the count request fails.
+          .select('id, assignment:assignments!inner(course_id)', { count: 'exact', head: true })
+          .is('grade', null)
+          .in('assignments.course_id', courseIds)
+          .then(({ count }) => count || 0);
 
-        if (list.length === 0) {
-          setLoadingStats(false);
-          setLoadingActivity(false);
-          return;
-        }
+    Promise.all([
+      supabase
+        .from('courses')
+        .select('id, title, thumbnail_url, total_students, category, is_published, is_archived, created_at')
+        .eq('teacher_id', teacherId)
+        .eq('is_archived', false)
+        .order('created_at', { ascending: false }),
+      myTeachingBatches().catch(() => [] as TeachingBatch[]),
+    ]).then(([{ data }, batches]) => {
+      const list = (data || []) as Course[];
+      setCourses(list);
+      setLoadingCourses(false);
 
-        const courseIds = list.map(c => c.id);
+      const ownIds = list.map(c => c.id);
+      const batchCourseIds = [...new Set(batches.map(b => b.course_id))].filter(id => !ownIds.includes(id));
+      const allIds = [...ownIds, ...batchCourseIds];
 
-        Promise.all([
-          supabase
-            .from('enrollments')
-            .select('id', { count: 'exact', head: true })
-            .in('course_id', courseIds),
-          supabase
-            .from('live_sessions')
-            .select('*')
-            .eq('teacher_id', teacherId)
-            .gte('scheduled_at', now)
-            .order('scheduled_at', { ascending: true })
-            .limit(3),
-        ]).then(([studRes, sessRes]) => {
-          setTotalStudents(studRes.count || 0);
-          if (sessRes.data) setLiveSessions(sessRes.data as LiveSession[]);
-          setLoadingStats(false);
-        });
-
-        Promise.all([
-          supabase
-            .from('assignments')
-            .select('id, title, due_date, course_id')
-            .in('course_id', courseIds)
-            .gte('due_date', now)
-            .order('due_date', { ascending: true })
-            .limit(4),
-          supabase
-            .from('assignment_submissions')
-            .select('id, submitted_at, grade, assignment:assignments!inner(title, course_id), student:profiles(full_name, email)')
-            .in('assignments.course_id', courseIds)
-            .order('submitted_at', { ascending: false })
-            .limit(5),
-          supabase
-            .from('assignment_submissions')
-            // The course filter needs the assignment joined in; without it the count request fails.
-            .select('id, assignment:assignments!inner(course_id)', { count: 'exact', head: true })
-            .is('grade', null)
-            .in('assignments.course_id', courseIds),
-        ]).then(([assignRes, subRes, pendRes]) => {
-          if (assignRes.data) setAssignments(assignRes.data as Assignment[]);
-          if (subRes.data) setRecentSubmissions(subRes.data as unknown as RecentSubmission[]);
-          setPendingGrades(pendRes.count || 0);
-          setLoadingActivity(false);
-        });
+      Promise.all([
+        ownIds.length === 0
+          ? Promise.resolve({ count: 0 })
+          : supabase.from('enrollments').select('id', { count: 'exact', head: true }).in('course_id', ownIds),
+        supabase
+          .from('live_sessions')
+          .select('*')
+          .eq('teacher_id', teacherId)
+          .gte('scheduled_at', now)
+          .order('scheduled_at', { ascending: true })
+          .limit(3),
+      ]).then(([studRes, sessRes]) => {
+        setTotalStudents(studRes.count || 0);
+        if (sessRes.data) setLiveSessions(sessRes.data as LiveSession[]);
+        setLoadingStats(false);
       });
+
+      if (allIds.length === 0) {
+        setLoadingActivity(false);
+        return;
+      }
+
+      Promise.all([
+        ownIds.length === 0
+          ? Promise.resolve({ data: [] as Assignment[] })
+          : supabase
+              .from('assignments')
+              .select('id, title, due_date, course_id')
+              .in('course_id', ownIds)
+              .gte('due_date', now)
+              .order('due_date', { ascending: true })
+              .limit(4),
+        supabase
+          .from('assignment_submissions')
+          .select('id, submitted_at, grade, assignment:assignments!inner(title, course_id), student:profiles(full_name, email)')
+          .in('assignments.course_id', allIds)
+          .order('submitted_at', { ascending: false })
+          .limit(5),
+        pendingCount(ownIds),
+        pendingCount(batchCourseIds),
+      ]).then(([assignRes, subRes, ownPending, batchPending]) => {
+        if (assignRes.data) setAssignments(assignRes.data as Assignment[]);
+        if (subRes.data) setRecentSubmissions(subRes.data as unknown as RecentSubmission[]);
+        setPendingGrades(ownPending + batchPending);
+        // Batch work is marked from My Batches; the Assignments page lists the teacher's own courses.
+        setPendingHref(ownPending === 0 && batchPending > 0 ? '/teacher/batches' : '/teacher/assignments');
+        setLoadingActivity(false);
+      });
+    });
   }, [profile]);
 
   const stats = [
     { title: 'My Courses', value: loadingCourses ? null : courses.length, icon: BookOpen, color: 'bg-gold-500', href: '/teacher/courses' },
     { title: 'Total Students', value: loadingStats ? null : totalStudents, icon: Users, color: 'bg-blue-500', href: '/teacher/students' },
-    { title: 'Pending Grades', value: loadingActivity ? null : pendingGrades, icon: FileText, color: 'bg-orange-500', href: '/teacher/assignments' },
+    { title: 'Pending Grades', value: loadingActivity ? null : pendingGrades, icon: FileText, color: 'bg-orange-500', href: pendingHref },
     { title: 'Live Sessions', value: loadingStats ? null : liveSessions.length, icon: Video, color: 'bg-teal-500', href: '/teacher/live-sessions' },
   ];
 
@@ -201,7 +218,7 @@ export default function TeacherDashboard() {
                     </span>
                   )}
                 </h2>
-                <Link to="/teacher/assignments" className="text-sm text-gold-600 hover:text-gold-700 flex items-center gap-1">
+                <Link to={pendingHref} className="text-sm text-gold-600 hover:text-gold-700 flex items-center gap-1">
                   Grade all <ChevronRight className="w-4 h-4" />
                 </Link>
               </div>
