@@ -90,7 +90,8 @@ export default function TeacherDashboard() {
             .limit(5),
           supabase
             .from('assignment_submissions')
-            .select('id', { count: 'exact', head: true })
+            // The course filter needs the assignment joined in; without it the count request fails.
+            .select('id, assignment:assignments!inner(course_id)', { count: 'exact', head: true })
             .is('grade', null)
             .in('assignments.course_id', courseIds),
         ]).then(([assignRes, subRes, pendRes]) => {
