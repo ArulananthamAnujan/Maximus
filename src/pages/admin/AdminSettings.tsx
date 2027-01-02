@@ -1,11 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
-import { Save, Upload, Settings, Image, Trash2, CheckCircle2, Smartphone } from 'lucide-react';
+import { Save, Upload, Settings, Image, Trash2, CheckCircle2, Smartphone, Loader2 } from 'lucide-react';
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { adminNavItems } from './adminNav';
 import { supabase } from '../../lib/supabase';
 import { refreshSiteSettings } from '../../hooks/useSiteSettings';
 import { toast } from 'sonner';
-import { BD_METHODS, type BdMethod } from '../../lib/bdPayments';
+import { BD_METHODS, audToTaka, formatTaka, type BdMethod } from '../../lib/bdPayments';
+import { reloadBdSettings } from '../../lib/displayCurrency';
 
 interface SiteSettings {
   platform_name: string;
@@ -25,6 +26,13 @@ interface SiteSettings {
   bd_rocket_number: string;
   bd_rocket_type: string;
   bd_payment_note: string;
+  bd_rate_mode: 'auto' | 'fixed';
+  bd_rate_markup: string;
+  bd_rate_fixed: string;
+  /** Read-only here: kept up to date by the bd-exchange-rate function */
+  bd_rate_auto: string;
+  bd_rate_auto_date: string;
+  bd_rate: string;
 }
 
 const DEFAULT_SETTINGS: SiteSettings = {
@@ -42,7 +50,31 @@ const DEFAULT_SETTINGS: SiteSettings = {
   bd_nagad_number: '', bd_nagad_type: 'personal',
   bd_rocket_number: '', bd_rocket_type: 'personal',
   bd_payment_note: '',
+  bd_rate_mode: 'auto', bd_rate_markup: '0', bd_rate_fixed: '',
+  bd_rate_auto: '', bd_rate_auto_date: '', bd_rate: '',
 };
+
+/** The rate prices use: the admin's fixed rate, or the market rate plus the % added (2 decimals). */
+function effectiveRate(s: SiteSettings): number | null {
+  if (s.bd_rate_mode === 'fixed') {
+    const f = Number(s.bd_rate_fixed);
+    return s.bd_rate_fixed.trim() && f > 0 ? Math.round(f * 100) / 100 : null;
+  }
+  const auto = Number(s.bd_rate_auto);
+  if (!(auto > 0)) return null;
+  const markup = Math.max(0, Math.min(50, Number(s.bd_rate_markup) || 0));
+  return Math.round(auto * (100 + markup)) / 100;
+}
+function rateProblem(s: SiteSettings) {
+  if (s.bd_rate_mode === 'fixed') {
+    const f = Number(s.bd_rate_fixed);
+    if (!s.bd_rate_fixed.trim() || !(f >= 20 && f <= 400)) return 'Enter how many Taka one Australian dollar is, like 81.50.';
+  } else {
+    const m = Number(s.bd_rate_markup || 0);
+    if (!(m >= 0 && m <= 50)) return 'The % added must be between 0 and 50.';
+  }
+  return '';
+}
 
 /** A Bangladeshi wallet number: 01XXXXXXXXX (Rocket account numbers have one more digit). */
 function bdNumberProblem(method: BdMethod, value: string) {
@@ -76,6 +108,12 @@ async function loadSettings(): Promise<SiteSettings> {
     bd_rocket_number: map['bd_rocket_number'] ?? '',
     bd_rocket_type: map['bd_rocket_type'] === 'merchant' ? 'merchant' : 'personal',
     bd_payment_note: map['bd_payment_note'] ?? '',
+    bd_rate_mode: map['bd_rate_mode'] === 'fixed' ? 'fixed' : 'auto',
+    bd_rate_markup: map['bd_rate_markup'] || '0',
+    bd_rate_fixed: map['bd_rate_fixed'] ?? '',
+    bd_rate_auto: map['bd_rate_auto'] ?? '',
+    bd_rate_auto_date: map['bd_rate_auto_date'] ?? '',
+    bd_rate: map['bd_rate'] ?? '',
   };
 }
 
@@ -89,6 +127,27 @@ export default function AdminSettings() {
   const [loading, setLoading] = useState(true);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SETTINGS);
+  const [refreshingRate, setRefreshingRate] = useState(false);
+
+  const refreshRate = async () => {
+    setRefreshingRate(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('bd-exchange-rate', { body: { force: true } });
+      if (error || !data?.refreshed) {
+        let msg = data?.error as string | undefined;
+        if (!msg && error) {
+          try { msg = (await (error as { context?: Response }).context?.json())?.error; } catch { /* no details */ }
+        }
+        toast.error(msg || 'Could not get today\'s rate. Check that the bd-exchange-rate function is deployed.');
+        return;
+      }
+      setSettings(s => ({ ...s, bd_rate_auto: String(data.rate_auto), bd_rate_auto_date: data.date, bd_rate: data.rate != null ? String(data.rate) : s.bd_rate }));
+      reloadBdSettings();
+      toast.success(`Today's rate: 1 A$ = ৳${Number(data.rate_auto).toFixed(2)}`);
+    } finally {
+      setRefreshingRate(false);
+    }
+  };
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -139,6 +198,9 @@ export default function AdminSettings() {
       toast.error(`Check the ${badNumber.label} number under Bangladesh payments.`);
       return;
     }
+    const badRate = rateProblem(settings);
+    if (badRate) { toast.error(badRate); return; }
+    const rate = effectiveRate(settings);
     setSaving(true);
     try {
       await Promise.all([
@@ -147,6 +209,10 @@ export default function AdminSettings() {
           saveSetting(`bd_${m.id}_type`, settings[`bd_${m.id}_type`]),
         ]),
         saveSetting('bd_payment_note', settings.bd_payment_note.trim()),
+        saveSetting('bd_rate_mode', settings.bd_rate_mode),
+        saveSetting('bd_rate_markup', String(Math.max(0, Math.min(50, Number(settings.bd_rate_markup) || 0)))),
+        saveSetting('bd_rate_fixed', settings.bd_rate_mode === 'fixed' ? String(Math.round(Number(settings.bd_rate_fixed) * 100) / 100) : settings.bd_rate_fixed.trim()),
+        ...(rate ? [saveSetting('bd_rate', String(rate))] : []),
         saveSetting('platform_name', settings.platform_name),
         saveSetting('tagline', settings.tagline),
         saveSetting('support_email', settings.support_email),
@@ -157,6 +223,8 @@ export default function AdminSettings() {
         saveSetting('cert_email_subject', settings.cert_email_subject),
         saveSetting('cert_email_body', settings.cert_email_body),
       ]);
+      if (rate) setSettings(s => ({ ...s, bd_rate: String(rate) }));
+      reloadBdSettings();
       toast.success('Settings saved successfully.');
     } catch {
       toast.error('Failed to save settings.');
@@ -267,8 +335,8 @@ export default function AdminSettings() {
           </h2>
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-5">
             Students can pay a course's Taka price by bKash, Nagad or Rocket, then type in the transaction ID. You or a co-admin check each payment
-            under Payments, and the course opens when you approve it. A method is offered only when its number is filled in, and only on courses
-            with a Taka price. Choose Personal if students pay you with Send Money, or Merchant if they use Payment / Merchant Pay.
+            under Payments, and the course opens when you approve it. A method is offered only when its number is filled in.
+            Choose Personal if students pay you with Send Money, or Merchant if they use Payment / Merchant Pay.
           </p>
           <div className="space-y-4">
             {BD_METHODS.map(m => {
@@ -303,7 +371,67 @@ export default function AdminSettings() {
               <textarea id="bd-note" value={settings.bd_payment_note} onChange={e => setSettings(s => ({ ...s, bd_payment_note: e.target.value }))} className="input-field text-sm resize-none" rows={2} maxLength={400} placeholder="e.g. Payments are checked within 24 hours, Sunday to Thursday." />
             </div>
           </div>
-          <p className="text-xs text-gray-400 mt-3">Set each course's Taka price in the course's Settings tab or on the Courses page.</p>
+          <div className="mt-5 pt-5 border-t border-gray-100 dark:border-navy-700">
+            <h3 className="text-sm font-semibold text-gray-900 dark:text-white mb-1">Taka prices</h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+              Every paid course gets a Taka price automatically: its A$ price times the exchange rate, rounded to the nearest ৳10.
+              You can still set your own Taka price on any course.
+            </p>
+            <div role="radiogroup" aria-label="How Taka prices are worked out" className="flex flex-wrap gap-2 mb-3">
+              {([['auto', "Today's exchange rate"], ['fixed', 'A rate I set']] as const).map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={settings.bd_rate_mode === v}
+                  onClick={() => setSettings(s => ({ ...s, bd_rate_mode: v }))}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${settings.bd_rate_mode === v ? 'border-sky-500 bg-sky-50 text-sky-800 dark:bg-sky-900/30 dark:text-sky-200' : 'border-gray-200 dark:border-navy-600 text-gray-600 dark:text-gray-300 hover:border-gray-300'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {settings.bd_rate_mode === 'auto' ? (
+              <div className="grid sm:grid-cols-2 gap-3 items-end">
+                <div className="text-sm text-gray-700 dark:text-gray-300">
+                  {Number(settings.bd_rate_auto) > 0 ? (
+                    <>
+                      <p>Today's rate: <strong>1 A$ = ৳{Number(settings.bd_rate_auto).toFixed(2)}</strong></p>
+                      {settings.bd_rate_auto_date && (
+                        <p className="text-xs text-gray-400">Updated {new Date(settings.bd_rate_auto_date).toLocaleString('en-AU', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}. It updates by itself once a day.</p>
+                      )}
+                    </>
+                  ) : (
+                    <p className="text-xs text-gray-500">No rate yet. Press <strong>Get today's rate</strong>.</p>
+                  )}
+                  <button type="button" onClick={refreshRate} disabled={refreshingRate} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:underline disabled:opacity-60">
+                    {refreshingRate ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null} Get today's rate
+                  </button>
+                </div>
+                <div>
+                  <label htmlFor="bd-rate-markup" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">Add on top <span className="text-gray-400">(optional, e.g. for wallet fees)</span></label>
+                  <div className="relative w-32">
+                    <input id="bd-rate-markup" type="number" min="0" max="50" step="any" value={settings.bd_rate_markup} onChange={e => setSettings(s => ({ ...s, bd_rate_markup: e.target.value }))} className="input-field text-sm pr-8" />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">%</span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div>
+                <label htmlFor="bd-rate-fixed" className="block text-xs font-medium text-gray-500 dark:text-gray-400 mb-1">1 Australian dollar is</label>
+                <div className="relative w-40">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">৳</span>
+                  <input id="bd-rate-fixed" type="number" min="20" max="400" step="any" value={settings.bd_rate_fixed} onChange={e => setSettings(s => ({ ...s, bd_rate_fixed: e.target.value }))} className="input-field text-sm pl-7" placeholder={Number(settings.bd_rate_auto) > 0 ? Number(settings.bd_rate_auto).toFixed(2) : '81.00'} />
+                </div>
+                <p className="text-xs text-gray-400 mt-1">Prices stay the same until you change this.</p>
+              </div>
+            )}
+            {effectiveRate(settings) && (
+              <p className="text-xs text-gray-600 dark:text-gray-300 mt-3 bg-gray-50 dark:bg-navy-800 rounded-lg px-3 py-2">
+                Prices use <strong>1 A$ = ৳{effectiveRate(settings)!.toFixed(2)}</strong>. For example, an A$200 course is <strong>{formatTaka(audToTaka(200, effectiveRate(settings)!))}</strong>.
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Certificate Template */}

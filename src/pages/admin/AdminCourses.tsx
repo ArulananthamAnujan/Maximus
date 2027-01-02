@@ -8,6 +8,8 @@ import { useToast } from '../../contexts/ToastContext';
 import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import Badge from '../../components/ui/Badge';
 import type { Course, Profile } from '../../types';
+import { audToTaka, formatTaka, takaPriceOf } from '../../lib/bdPayments';
+import { useBdSettings } from '../../lib/displayCurrency';
 
 export default function AdminCourses() {
   const [courses, setCourses] = useState<Course[]>([]);
@@ -69,6 +71,7 @@ export default function AdminCourses() {
 
   // Older databases (before update 065) have no Taka price column
   const bdColumn = courses.length === 0 || courses.some(c => 'price_bdt' in c);
+  const bd = useBdSettings();
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -157,7 +160,11 @@ export default function AdminCourses() {
                     </td>
                     <td className="px-4 py-3 text-sm font-medium text-gray-900 dark:text-white hidden lg:table-cell">
                       {course.is_free ? 'Free' : `A$${(course.price_amount ?? course.price ?? 0)}`}
-                      {!course.is_free && Number(course.price_bdt ?? 0) > 0 && <span className="block text-xs font-normal text-gray-500">৳{Math.round(Number(course.price_bdt)).toLocaleString('en-IN')}</span>}
+                      {!course.is_free && takaPriceOf(course, bd?.rate ?? null) && (
+                        <span className="block text-xs font-normal text-gray-500">
+                          {formatTaka(takaPriceOf(course, bd?.rate ?? null)!)}{Number(course.price_bdt ?? 0) > 0 ? '' : ' · auto'}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-1">
@@ -241,12 +248,13 @@ export default function AdminCourses() {
               {bdColumn && !editCourse.is_free && (
                 <div>
                   <label htmlFor="ac-price-bdt" className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1.5">
-                    Price in Taka <span className="text-gray-400 font-normal">(optional, for bKash / Nagad / Rocket)</span>
+                    Price in Taka <span className="text-gray-400 font-normal">(optional: set your own)</span>
                   </label>
                   <div className="relative">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-sm">৳</span>
-                    <input id="ac-price-bdt" type="number" min="0" step="1" value={editCourse.price_bdt ?? ''} onChange={e => setEditCourse(c => ({ ...c!, price_bdt: e.target.value === '' ? null : Number(e.target.value) }))} className="input-field pl-7" placeholder="Not sold in Taka" />
+                    <input id="ac-price-bdt" type="number" min="0" step="1" value={editCourse.price_bdt ?? ''} onChange={e => setEditCourse(c => ({ ...c!, price_bdt: e.target.value === '' ? null : Number(e.target.value) }))} className="input-field pl-7" placeholder={Number(editCourse.price_amount ?? editCourse.price) > 0 && bd?.rate ? `Automatic: ${audToTaka(Number(editCourse.price_amount ?? editCourse.price), bd.rate).toLocaleString('en-IN')}` : 'Automatic'} />
                   </div>
+                  <p className="text-xs text-gray-400 mt-1">Leave empty to use the A$ price at today's exchange rate{bd?.rate ? ` (1 A$ = ৳${bd.rate.toFixed(2)})` : ''}, rounded to the nearest ৳10.</p>
                 </div>
               )}
               <div>

@@ -5,7 +5,7 @@ import PublicHeader from '../../components/layout/PublicHeader';
 import PublicFooter from '../../components/layout/PublicFooter';
 import { supabase } from '../../lib/supabase';
 import CurrencyToggle from '../../components/payments/CurrencyToggle';
-import { coursePriceLabel, takaEnabled, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
+import { courseTaka, coursePriceLabel, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
 import type { Course } from '../../types';
 import { CourseCardSkeleton } from '../../components/ui/LoadingSkeleton';
 
@@ -133,7 +133,7 @@ export default function Courses() {
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
-                {takaEnabled(bdSettings) && courses.some(c => Number(c.price_bdt ?? 0) > 0) && <CurrencyToggle className="hidden sm:inline-flex" />}
+                {courses.some(c => courseTaka(c, bdSettings)) && <CurrencyToggle className="hidden sm:inline-flex" />}
                 <select value={sortBy} onChange={e => setSortBy(e.target.value)} className="input-field w-auto text-sm py-2">
                   <option value="popular">Most Popular</option>
                   <option value="newest">Newest</option>
@@ -142,7 +142,7 @@ export default function Courses() {
                 </select>
                 </div>
               </div>
-              {takaEnabled(bdSettings) && courses.some(c => Number(c.price_bdt ?? 0) > 0) && <CurrencyToggle className="sm:hidden mb-4" />}
+              {courses.some(c => courseTaka(c, bdSettings)) && <CurrencyToggle className="sm:hidden mb-4" />}
 
               {loading ? (
                 <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
@@ -173,7 +173,7 @@ export default function Courses() {
 
 function CourseCard({ course }: { course: Course }) {
   const [currency] = useDisplayCurrency();
-  const taka = takaEnabled(useBdSettings());
+  const bd = useBdSettings();
   return (
     <div className="bg-white rounded-2xl border border-slate-100 shadow-sm group hover:shadow-xl transition-all duration-300 hover:-translate-y-1 overflow-hidden">
       <div className="relative h-44 overflow-hidden">
@@ -198,7 +198,7 @@ function CourseCard({ course }: { course: Course }) {
           <span className="flex items-center gap-1"><BookOpen className="w-3 h-3" />{course.total_lessons} lessons</span>
         </div>
         <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-          <span className="font-bold text-slate-900 text-sm">{coursePriceLabel(course, currency, taka).text}</span>
+          <span className="font-bold text-slate-900 text-sm">{coursePriceLabel(course, currency, bd).text}</span>
           <Link to={`/courses/${course.id}`} className="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg transition-colors">View Course</Link>
         </div>
       </div>

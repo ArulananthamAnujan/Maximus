@@ -5,6 +5,8 @@ import { supabase } from '../../lib/supabase';
 import { safeUrl } from '../../lib/utils';
 import { UploadZone } from './media';
 import NumberInput from '../ui/NumberInput';
+import { audToTaka, formatTaka } from '../../lib/bdPayments';
+import { useBdSettings } from '../../lib/displayCurrency';
 
 interface Props {
   courseId: string;
@@ -36,6 +38,8 @@ export default function CourseSettings({ courseId, onSaved, onCopy }: Props) {
   const [newCategory, setNewCategory] = useState<string | null>(null);
   // Older databases (before update 065) have no Taka price column
   const [bdColumn, setBdColumn] = useState(false);
+  const bd = useBdSettings();
+  const autoTaka = !form.is_free && form.price > 0 && bd?.rate ? audToTaka(form.price, bd.rate) : null;
 
   useEffect(() => {
     let cancelled = false;
@@ -185,12 +189,19 @@ export default function CourseSettings({ courseId, onSaved, onCopy }: Props) {
           )}
           {!form.is_free && bdColumn && (
             <div>
-              <label htmlFor="cs-price-bdt" className="block text-xs font-semibold text-slate-600 mb-1.5">Price in Taka <span className="font-normal text-slate-400">(optional)</span></label>
+              <label htmlFor="cs-price-bdt" className="block text-xs font-semibold text-slate-600 mb-1.5">Price in Taka <span className="font-normal text-slate-400">(optional: set your own)</span></label>
               <div className="relative">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-sm">৳</span>
-                <NumberInput id="cs-price-bdt" min={0} step="1" value={form.price_bdt || ''} onChange={n => set('price_bdt', n)} className="input-field pl-7" placeholder="Not sold in Taka" />
+                <NumberInput id="cs-price-bdt" min={0} step="1" value={form.price_bdt || ''} onChange={n => set('price_bdt', n)} className="input-field pl-7" placeholder={autoTaka ? `Automatic: ${autoTaka.toLocaleString('en-IN')}` : 'Automatic'} />
               </div>
-              <p className="text-xs text-slate-400 mt-1">Lets students in Bangladesh pay by bKash, Nagad or Rocket. Set the numbers in Settings.</p>
+              <p className="text-xs text-slate-400 mt-1">
+                {form.price_bdt > 0
+                  ? 'Your own Taka price is used. Clear it to use the automatic price.'
+                  : autoTaka
+                    ? `Leave empty to use ${formatTaka(autoTaka)}: the A$ price at today's rate (1 A$ = ৳${bd!.rate!.toFixed(2)}), updated daily.`
+                    : 'Leave empty to work it out from the A$ price at today\'s exchange rate.'}
+                {' '}Students in Bangladesh pay it by bKash, Nagad or Rocket.
+              </p>
             </div>
           )}
         </section>

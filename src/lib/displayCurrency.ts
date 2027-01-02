@@ -1,5 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
-import { formatTaka, loadBdSettings, type BdSettings } from './bdPayments';
+import { useEffect, useSyncExternalStore } from 'react';
+import { formatTaka, loadBdSettings, takaPriceOf, type BdSettings } from './bdPayments';
+import { supabase } from './supabase';
 
 /**
  * Which currency course prices are shown in: Taka for visitors in Bangladesh, Australian
@@ -53,17 +54,42 @@ export function useDisplayCurrency(): [DisplayCurrency, (c: DisplayCurrency) => 
   return [c, setDisplayCurrency];
 }
 
-// The school's bKash / Nagad / Rocket numbers, loaded once per visit
-let bdSettingsPromise: Promise<BdSettings | null> | null = null;
+// The school's bKash / Nagad / Rocket numbers and the exchange rate, loaded once per visit
+let bdSettings: BdSettings | null = null;
+let bdLoading: Promise<void> | null = null;
+const bdListeners = new Set<() => void>();
+const bdNotify = () => bdListeners.forEach(l => l());
+
+const RATE_STALE_MS = 20 * 60 * 60 * 1000;
+
+/** Asks the server to fetch today's rate if the saved one is more than about a day old. */
+async function refreshRateIfStale(s: BdSettings) {
+  if (s.accounts.length === 0) return;   // Taka payment is not set up
+  const last = Date.parse(s.rateDate ?? '');
+  if (Number.isFinite(last) && Date.now() - last < RATE_STALE_MS) return;
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return;   // only signed-in visits ask; the server checks again and fetches at most daily
+  const { data } = await supabase.functions.invoke('bd-exchange-rate', { body: {} });
+  if (data?.refreshed && bdSettings) {
+    bdSettings = { ...bdSettings, rate: Number(data.rate) || bdSettings.rate, rateAuto: Number(data.rate_auto) || null, rateDate: data.date ?? null };
+    bdNotify();
+  }
+}
+
+export function reloadBdSettings() {
+  bdLoading = loadBdSettings()
+    .then(s => { bdSettings = s; bdNotify(); refreshRateIfStale(s).catch(() => { /* keep the last rate */ }); })
+    .catch(() => { /* leave Taka off */ });
+  return bdLoading;
+}
+
 export function useBdSettings() {
-  const [s, setS] = useState<BdSettings | null>(null);
-  useEffect(() => {
-    bdSettingsPromise ??= loadBdSettings().catch(() => null);
-    let live = true;
-    bdSettingsPromise.then(v => { if (live) setS(v); });
-    return () => { live = false; };
-  }, []);
-  return s;
+  useEffect(() => { if (!bdLoading) reloadBdSettings(); }, []);
+  return useSyncExternalStore(
+    l => { bdListeners.add(l); return () => { bdListeners.delete(l); }; },
+    () => bdSettings,
+    () => null,
+  );
 }
 
 /** Whether Taka payment is switched on at all (at least one wallet number is set). */
@@ -76,15 +102,21 @@ interface PricedCourse {
   price_bdt?: number | null;
 }
 
+/** A course's Taka price when Taka payment is set up (its own price, or worked out from AUD). */
+export function courseTaka(course: PricedCourse, bd: BdSettings | null): number | null {
+  if (!takaEnabled(bd)) return null;
+  return takaPriceOf(course, bd!.rate);
+}
+
 /**
  * A course's price for a card or list, in the visitor's currency. Falls back to AUD when the
  * course has no Taka price or Taka payment is not set up, so nobody sees a price they cannot pay.
  */
-export function coursePriceLabel(course: PricedCourse, currency: DisplayCurrency, taka: boolean, discountPercent = 0) {
-  const aud = Number(course.price_amount ?? course.price ?? 0);
+export function coursePriceLabel(course: PricedCourse, currency: DisplayCurrency, bd: BdSettings | null, discountPercent = 0) {
+  const aud = Number(course.price_amount || course.price || 0);
   if (course.is_free || !(aud > 0)) return { text: 'Free', inTaka: false };
-  const bdt = Number(course.price_bdt ?? 0);
   const factor = (100 - discountPercent) / 100;
-  if (currency === 'BDT' && taka && bdt > 0) return { text: formatTaka(Math.round(bdt * factor)), inTaka: true };
+  const bdt = currency === 'BDT' ? courseTaka(course, bd) : null;
+  if (bdt) return { text: formatTaka(Math.round(bdt * factor)), inTaka: true };
   return { text: `A$${(aud * factor).toFixed(2)}`, inTaka: false };
 }

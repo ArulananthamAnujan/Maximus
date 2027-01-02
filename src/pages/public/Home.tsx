@@ -8,7 +8,7 @@ import {
 import PublicHeader from '../../components/layout/PublicHeader';
 import PublicFooter from '../../components/layout/PublicFooter';
 import { supabase } from '../../lib/supabase';
-import { coursePriceLabel, takaEnabled, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
+import { coursePriceLabel, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
 import type { Course } from '../../types';
 
 type CourseWithTeacher = Omit<Course, 'teacher'> & {
@@ -85,7 +85,7 @@ const GALLERY = [
 
 export default function Home() {
   const [currency] = useDisplayCurrency();
-  const taka = takaEnabled(useBdSettings());
+  const bd = useBdSettings();
   const [courses, setCourses] = useState<CourseWithTeacher[]>([]);
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
@@ -253,7 +253,7 @@ export default function Home() {
                         <span>{course.total_students} students</span>
                       </div>
                       <span className="font-bold text-slate-900 text-sm">
-                        {coursePriceLabel(course, currency, taka).text}
+                        {coursePriceLabel(course, currency, bd).text}
                       </span>
                     </div>
                   </div>

@@ -5,7 +5,7 @@ import DashboardLayout from '../../components/layout/DashboardLayout';
 import { studentNavItems } from './studentNav';
 import { supabase } from '../../lib/supabase';
 import CurrencyToggle from '../../components/payments/CurrencyToggle';
-import { coursePriceLabel, takaEnabled, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
+import { courseTaka, coursePriceLabel, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
 import { useAuth } from '../../contexts/AuthContext';
 import { useEnrollInFreeCourse, useMyEnrollments } from '../../hooks/useProgress';
 import ProgressBar from '../../components/ui/ProgressBar';
@@ -23,7 +23,7 @@ interface CourseWithEnrollment extends Course {
 
 export default function StudentCourses() {
   const [currency] = useDisplayCurrency();
-  const taka = takaEnabled(useBdSettings());
+  const bd = useBdSettings();
   const { profile } = useAuth();
   const navigate = useNavigate();
   const [courses, setCourses] = useState<CourseWithEnrollment[]>([]);
@@ -184,7 +184,7 @@ export default function StudentCourses() {
             </button>
           ))}
         </div>
-        {tab === 'browse' && taka && courses.some(c => Number(c.price_bdt ?? 0) > 0) && <CurrencyToggle />}
+        {tab === 'browse' && courses.some(c => courseTaka(c, bd)) && <CurrencyToggle />}
 
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
@@ -293,7 +293,7 @@ export default function StudentCourses() {
                     ) : (
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-lg text-navy-900 dark:text-white">
-                          {effectivelyFree ? (isOrgCourse && !isFree ? 'Included' : 'Free') : coursePriceLabel(course, currency, taka).text}
+                          {effectivelyFree ? (isOrgCourse && !isFree ? 'Included' : 'Free') : coursePriceLabel(course, currency, bd).text}
                         </span>
                         <button
                           onClick={() => handleEnroll(course.id, course)}

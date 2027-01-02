@@ -15,8 +15,8 @@ import { useEnrollInFreeCourse } from '../../hooks/useProgress';
 import { toast as sonnerToast } from 'sonner';
 import BdPayModal from '../../components/payments/BdPayModal';
 import CurrencyToggle from '../../components/payments/CurrencyToggle';
-import { useDisplayCurrency } from '../../lib/displayCurrency';
-import { formatTaka, loadBdSettings, methodInfo, myLatestManualPayment, type BdSettings, type ManualPayment } from '../../lib/bdPayments';
+import { courseTaka, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
+import { formatTaka, methodInfo, myLatestManualPayment, type ManualPayment } from '../../lib/bdPayments';
 import type { Course, Section } from '../../types';
 
 export default function CoursePreview() {
@@ -29,7 +29,7 @@ export default function CoursePreview() {
   const [discount, setDiscount] = useState(0);
   const [appliedPromo, setAppliedPromo] = useState('');
   const [showPaymentModal, setShowPaymentModal] = useState(false);
-  const [bdSettings, setBdSettings] = useState<BdSettings | null>(null);
+  const bdSettings = useBdSettings();
   const [myBd, setMyBd] = useState<ManualPayment | null>(null);
   const [showBd, setShowBd] = useState(false);
   const [currency] = useDisplayCurrency();
@@ -65,7 +65,6 @@ export default function CoursePreview() {
 
   // Bangladesh payments: the school's bKash / Nagad / Rocket numbers, and this student's latest
   // Taka payment for the course (waiting to be checked, or not accepted)
-  useEffect(() => { loadBdSettings().then(setBdSettings).catch(() => setBdSettings(null)); }, []);
   const refreshMyBd = () => {
     if (!user || !id) { setMyBd(null); return; }
     myLatestManualPayment(id, user.id).then(setMyBd).catch(() => setMyBd(null));
@@ -168,8 +167,9 @@ export default function CoursePreview() {
   const price = Number(course?.price_amount ?? course?.price ?? 0);
   const isFree = course?.is_free || price === 0;
   const finalPrice = price * (1 - discount / 100);
-  const priceBdt = Number(course?.price_bdt ?? 0);
-  const bdOffered = priceBdt > 0 && !!bdSettings && bdSettings.accounts.length > 0;
+  // The course's own Taka price, or its AUD price at today's rate (nearest ৳10)
+  const priceBdt = course ? (courseTaka(course, bdSettings) ?? 0) : 0;
+  const bdOffered = priceBdt > 0;
   const bdLabels = (bdSettings?.accounts ?? []).map(a => methodInfo(a.method)?.label).filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' or $1');
   // Visitors in Bangladesh see the Taka price and pay with bKash / Nagad / Rocket first; others see AUD
   const showTaka = bdOffered && currency === 'BDT';
