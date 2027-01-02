@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { courseOutline } from '../../lib/batches';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
-  Star, Clock, BookOpen, Users, CheckCircle2, ChevronDown, ChevronUp,
-  Play, FileText, Link as LinkIcon, ArrowLeft, ShoppingCart, Lock, Unlock,
-  CreditCard, X
+  Star, BookOpen, CheckCircle2, ChevronDown, ChevronUp, ChevronRight,
+  Play, FileText, Link as LinkIcon, ShoppingCart, Lock, Unlock,
+  CreditCard, X, BarChart3, CalendarDays, Globe, Award, GraduationCap, Layers
 } from 'lucide-react';
 import PublicHeader from '../../components/layout/PublicHeader';
 import PublicFooter from '../../components/layout/PublicFooter';
@@ -18,6 +18,10 @@ import CurrencyToggle from '../../components/payments/CurrencyToggle';
 import { courseTaka, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
 import { formatTaka, methodInfo, myLatestManualPayment, type ManualPayment } from '../../lib/bdPayments';
 import type { Course, Section } from '../../types';
+import { parseCourseDescription, liftClosingLines, navLabel, type DescSection } from '../../lib/courseDescription';
+import {
+  DescSectionView, PaymentSectionView, SectionHeading, SectionShell,
+} from '../../components/course/CourseAbout';
 
 export default function CoursePreview() {
   const { id } = useParams<{ id: string }>();
@@ -37,6 +41,32 @@ export default function CoursePreview() {
   const navigate = useNavigate();
 
   const { hasAccess, reason, isLoading: accessLoading } = useHasCourseAccess(id);
+
+  // The description, split into its own sections (Course Highlights, Learning Outcomes, …)
+  const about = useMemo(() => {
+    const parsed = parseCourseDescription(course?.description);
+    const extra: DescSection[] = [];
+    const learn = (course?.what_you_learn as string[] | undefined)?.filter(Boolean) ?? [];
+    const reqs = (course?.requirements as string[] | undefined)?.filter(Boolean) ?? [];
+    if (learn.length && !parsed.sections.some(x => x.kind === 'outcomes')) extra.push({ id: 'outcomes', kind: 'outcomes', title: "What You'll Learn", blocks: [{ kind: 'list', items: learn, ordered: true }] });
+    if (reqs.length && !parsed.sections.some(x => x.kind === 'requirements')) extra.push({ id: 'requirements', kind: 'requirements', title: 'Entry Requirements', blocks: [{ kind: 'list', items: reqs, ordered: false }] });
+    const { sections: body, closing } = liftClosingLines([...parsed.sections, ...extra]);
+    const facts = parsed.sections.filter(x => x.kind === 'overview').flatMap(x => x.blocks.flatMap(b => (b.kind === 'facts' ? b.items : [])));
+    return { intro: parsed.intro, sections: body, payment: parsed.payment, closing, facts };
+  }, [course?.description, course?.what_you_learn, course?.requirements]);
+
+  const [activeNav, setActiveNav] = useState('');
+  useEffect(() => {
+    if (loading) return;
+    const els = Array.from(document.querySelectorAll<HTMLElement>('main[data-course-about] > section[id]'));
+    if (!els.length || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(entries => {
+      const visible = entries.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+      if (visible[0]) setActiveNav(visible[0].target.id);
+    }, { rootMargin: '-160px 0px -60% 0px' });
+    els.forEach(el => obs.observe(el));
+    return () => obs.disconnect();
+  }, [loading, about, sections.length]);
   const enrollMutation = useEnrollInFreeCourse();
 
   useEffect(() => {
@@ -341,154 +371,271 @@ export default function CoursePreview() {
     );
   };
 
+  // Facts for the header: taken from the description's "Course Overview" where given
+  const fact = (re: RegExp) => about.facts.find(f => re.test(f.label))?.value;
+  const titleDuration = (() => {
+    const m = course.title.match(/(\d+)\s*-?\s*(month|week)s?\b/i);
+    return m ? `${m[1]} ${m[2].toLowerCase()}${Number(m[1]) > 1 ? 's' : ''}` : '';
+  })();
+  const duration = fact(/duration|length/i) || (course.duration_hours > 0 ? `${course.duration_hours} hours` : titleDuration);
+  const levelText = fact(/^(course )?level$/i) || (course.level ? course.level[0].toUpperCase() + course.level.slice(1) : '');
+  const teacher = course.teacher as { full_name?: string; avatar_url?: string | null; bio?: string | null } | undefined;
+  const showRating = course.total_students > 0 && Number(course.rating) > 0;
+  const heroFacts = [
+    levelText && { icon: BarChart3, label: 'Level', value: levelText },
+    duration && { icon: CalendarDays, label: 'Duration', value: duration },
+    course.language && { icon: Globe, label: 'Language', value: course.language },
+    course.total_lessons > 0 && { icon: BookOpen, label: 'Lessons', value: `${course.total_lessons} lessons` },
+    { icon: Award, label: 'Certificate', value: 'On completion' },
+  ].filter(Boolean).slice(0, 4) as { icon: typeof BookOpen; label: string; value: string }[];
+  const includes = [
+    duration && `Duration: ${duration}`,
+    course.total_lessons > 0 && `${course.total_lessons} lessons`,
+    'Certificate of completion',
+    course.language && `Taught in ${course.language}`,
+    'Access on mobile and desktop',
+  ].filter(Boolean) as string[];
+  const nav = [
+    about.intro.length > 0 && { id: 'course-overview', label: 'Overview' },
+    ...about.sections.map(x => ({ id: x.id, label: navLabel(x) })),
+    sections.length > 0 && { id: 'lessons', label: 'Lessons' },
+    about.payment && { id: 'payment', label: 'Payment' },
+    teacher?.bio && { id: 'instructor', label: 'Instructor' },
+  ].filter(Boolean) as { id: string; label: string }[];
+  const scrollToEnrol = () => document.getElementById('enrol')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
   return (
     <div className="bg-white min-h-screen">
       <PublicHeader />
       <div className="pt-20 lg:pt-24">
-        <div className="bg-slate-900 py-12">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <Link to="/courses" className="inline-flex items-center gap-2 text-slate-400 hover:text-white mb-6 transition-colors text-sm">
-              <ArrowLeft className="w-4 h-4" /> Back to Courses
-            </Link>
-            <div className="grid lg:grid-cols-3 gap-8 items-start">
-              <div className="lg:col-span-2">
-                <span className="inline-block bg-sky-600 text-white text-xs font-bold px-3 py-1 rounded-full mb-4">{course.category}</span>
-                <h1 className="font-playfair text-3xl lg:text-4xl font-bold text-white mb-4">{course.title}</h1>
-                <p className="text-slate-300 text-lg mb-6">{course.short_description}</p>
-                <div className="flex flex-wrap items-center gap-5 text-sm text-slate-300">
-                  <div className="flex items-center gap-1">
-                    {[1,2,3,4,5].map(i => <Star key={i} className={`w-4 h-4 ${i <= Math.round(course.rating) ? 'fill-amber-400 text-amber-400' : 'text-slate-600'}`} />)}
-                    <span className="text-amber-400 font-medium ml-1">{course.rating}</span>
-                  </div>
-                  <span className="flex items-center gap-1"><Users className="w-4 h-4" />{course.total_students} students</span>
-                  <span className="flex items-center gap-1"><Clock className="w-4 h-4" />{course.duration_hours} hours</span>
-                  <span className="flex items-center gap-1"><BookOpen className="w-4 h-4" />{course.total_lessons} lessons</span>
-                  <span className="capitalize">{course.level}</span>
-                </div>
-                {course.teacher && (
-                  <p className="text-slate-400 text-sm mt-3">Instructor: <span className="text-white font-medium">{(course.teacher as { full_name: string }).full_name}</span></p>
-                )}
+        {/* Header */}
+        <header className="relative overflow-hidden bg-navy-950 text-white">
+          <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(212,175,55,0.16),transparent_55%),radial-gradient(ellipse_at_bottom_left,rgba(3,105,161,0.28),transparent_60%)]" />
+          <div aria-hidden="true" className="absolute inset-0 opacity-[0.07] bg-[linear-gradient(rgba(255,255,255,.6)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,.6)_1px,transparent_1px)] bg-[size:48px_48px]" />
+          <div className="relative max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7 pb-12 lg:pb-16 lg:min-h-[24rem]">
+            <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm text-slate-400 mb-7">
+              <Link to="/courses" className="hover:text-white transition-colors">Courses</Link>
+              {course.category && <><ChevronRight className="w-3.5 h-3.5" /><span className="text-slate-300">{course.category}</span></>}
+            </nav>
+            <div className="lg:w-2/3 lg:pr-12">
+              <div className="flex flex-wrap items-center gap-2 mb-5">
+                {course.category && <span className="rounded-full border border-gold-500/50 bg-gold-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-gold-300">{course.category}</span>}
+                {isFree && <span className="rounded-full bg-emerald-500/15 border border-emerald-400/40 px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-emerald-300">Free</span>}
               </div>
+              <h1 className="font-playfair text-[2rem] sm:text-4xl lg:text-[2.75rem] font-bold leading-[1.15] tracking-tight">{course.title}</h1>
+              {course.short_description && <p className="mt-4 text-lg text-slate-300 leading-8 max-w-2xl">{course.short_description}</p>}
+              {showRating && (
+                <div className="mt-5 flex items-center gap-2 text-sm">
+                  <span className="flex">{[1, 2, 3, 4, 5].map(i => <Star key={i} className={`w-4 h-4 ${i <= Math.round(course.rating) ? 'fill-gold-400 text-gold-400' : 'text-slate-600'}`} />)}</span>
+                  <span className="font-semibold text-gold-300">{Number(course.rating).toFixed(1)}</span>
+                  <span className="text-slate-400">· {course.total_students} students</span>
+                </div>
+              )}
+              <dl className="mt-8 grid grid-cols-2 sm:flex sm:flex-wrap gap-x-8 gap-y-4">
+                {heroFacts.map(f => (
+                  <div key={f.label} className="flex items-center gap-3">
+                    <span className="w-9 h-9 rounded-lg bg-white/[0.07] ring-1 ring-white/10 flex items-center justify-center shrink-0"><f.icon className="w-4 h-4 text-gold-400" /></span>
+                    <div>
+                      <dt className="text-[11px] uppercase tracking-[0.14em] text-slate-400">{f.label}</dt>
+                      <dd className="text-sm font-medium text-white">{f.value}</dd>
+                    </div>
+                  </div>
+                ))}
+              </dl>
+              {teacher?.full_name && (
+                <div className="mt-8 flex items-center gap-3 border-t border-white/10 pt-6">
+                  {teacher.avatar_url
+                    ? <img src={teacher.avatar_url} alt="" className="w-10 h-10 rounded-full object-cover ring-2 ring-gold-500/40" />
+                    : <span className="w-10 h-10 rounded-full bg-gold-500/15 ring-2 ring-gold-500/40 flex items-center justify-center text-gold-300 font-semibold">{teacher.full_name[0]}</span>}
+                  <div className="text-sm">
+                    <p className="text-slate-400">Course instructor</p>
+                    <p className="font-semibold text-white">{teacher.full_name}</p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
 
-              <div className="bg-white rounded-2xl overflow-hidden shadow-2xl border border-slate-100">
-                <div className="relative h-48">
+        {/* Body */}
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pb-16">
+          <div className="grid lg:grid-cols-3 gap-x-12">
+            {/* Enrolment card */}
+            <aside className="lg:col-start-3 lg:row-start-1 relative z-10 -mt-6 lg:-mt-[19rem] mb-8 lg:mb-0">
+              <div id="enrol" className="lg:sticky lg:top-28 rounded-2xl bg-white shadow-[0_24px_60px_-20px_rgba(7,13,26,0.35)] ring-1 ring-slate-200 overflow-hidden">
+                <div className="relative aspect-[16/9] bg-slate-100">
                   <img
                     src={course.thumbnail_url || 'https://images.pexels.com/photos/3184291/pexels-photo-3184291.jpeg'}
-                    alt={course.title}
+                    alt=""
                     width={400}
-                    height={192}
+                    height={225}
                     loading="lazy"
                     className="w-full h-full object-cover"
                   />
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                    <button className="w-14 h-14 bg-white rounded-full flex items-center justify-center hover:scale-110 transition-transform shadow-xl">
-                      <Play className="w-6 h-6 text-slate-900 ml-1" />
-                    </button>
-                  </div>
-                  {isFree && (
-                    <div className="absolute top-3 left-3 bg-emerald-500 text-white text-xs font-bold px-2 py-1 rounded-lg">FREE</div>
-                  )}
+                  <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-navy-950/40 to-transparent" />
                 </div>
-                <div className="p-5">
+                <div className="p-6">
                   {renderEnrollmentCard()}
-                  {!hasAccess && (
-                    <p className="text-xs text-slate-400 text-center mb-4">30-day money-back guarantee</p>
-                  )}
-                  <div className="space-y-2 text-sm">
-                    {[
-                      `${course.duration_hours} hours of content`,
-                      `${course.total_lessons} lessons`,
-                      'Certificate of completion',
-                      'Lifetime access',
-                      'Mobile & desktop access',
-                    ].map(item => (
-                      <div key={item} className="flex items-center gap-2 text-slate-600">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                        {item}
-                      </div>
-                    ))}
+                  <div className="mt-2 border-t border-slate-100 pt-5">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500 mb-3">This course includes</p>
+                    <ul className="space-y-2.5 text-sm">
+                      {includes.map(item => (
+                        <li key={item} className="flex items-start gap-2.5 text-slate-700">
+                          <CheckCircle2 className="w-4 h-4 text-gold-600 shrink-0 mt-0.5" />{item}
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 </div>
               </div>
+            </aside>
+
+            <div className="lg:col-span-2 lg:col-start-1 lg:row-start-1 min-w-0">
+              {/* Section links */}
+              {nav.length > 2 && (
+                <nav aria-label="On this page" className="sticky top-20 lg:top-24 z-20 -mx-4 sm:mx-0 mb-4 bg-white border-b border-slate-200 shadow-[0_-16px_0_#fff]">
+                  <ul className="flex gap-1 overflow-x-auto px-4 sm:px-0 [scrollbar-width:none]">
+                    {nav.map(n => (
+                      <li key={n.id}>
+                        <a
+                          href={`#${n.id}`}
+                          onClick={e => { e.preventDefault(); document.getElementById(n.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }}
+                          className={`block whitespace-nowrap px-3 py-3.5 text-sm font-medium border-b-2 transition-colors ${activeNav === n.id ? 'border-gold-500 text-navy-900' : 'border-transparent text-slate-500 hover:text-slate-900'}`}
+                        >
+                          {n.label}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </nav>
+              )}
+
+              <main data-course-about className="lg:pt-6">
+                {about.intro.length > 0 && (
+                  <SectionShell id="course-overview">
+                    <SectionHeading icon={BookOpen} title="About This Course" />
+                    <div className="space-y-5 border-l-2 border-gold-500/70 pl-5 sm:pl-6">
+                      {about.intro.map((b, i) => b.kind === 'para'
+                        ? <p key={i} className={i === 0 ? 'text-lg leading-8 text-slate-800' : 'leading-7 text-slate-600'}>{b.text}</p>
+                        : b.kind === 'list'
+                          ? <ul key={i} className="space-y-2">{b.items.map((t, j) => <li key={j} className="flex gap-3 text-slate-700 leading-7"><span aria-hidden="true" className="mt-[0.6rem] w-1.5 h-1.5 rounded-full bg-navy-700 shrink-0" />{t}</li>)}</ul>
+                          : null)}
+                    </div>
+                  </SectionShell>
+                )}
+
+                {about.sections.map(x => <DescSectionView key={x.id} section={x} />)}
+
+                {sections.length > 0 && (
+                  <SectionShell id="lessons">
+                    <SectionHeading icon={Layers} title="Course Lessons" />
+                    <p className="text-slate-500 text-sm mb-4">
+                      {sections.length} {sections.length === 1 ? 'section' : 'sections'}
+                      {course.total_lessons > 0 && ` · ${course.total_lessons} lessons`}
+                      {course.duration_hours > 0 && ` · ${course.duration_hours} hours in total`}
+                    </p>
+                    {!hasAccess && (
+                      <div className="flex items-center gap-2 text-sm text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 mb-4">
+                        <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                        Lessons open once you enrol. Lessons marked "Preview" can be viewed now.
+                      </div>
+                    )}
+                    <div className="border border-slate-200 rounded-2xl overflow-hidden">
+                      {sections.map((section, idx) => (
+                        <div key={section.id} className={idx > 0 ? 'border-t border-slate-200' : ''}>
+                          <button
+                            onClick={() => toggleSection(section.id)}
+                            aria-expanded={expandedSections.has(section.id)}
+                            className="w-full flex items-center justify-between gap-4 px-5 py-4 text-left hover:bg-slate-50 transition-colors"
+                          >
+                            <span className="font-semibold text-slate-900 text-sm">{section.title}</span>
+                            <span className="flex items-center gap-3 shrink-0">
+                              <span className="text-xs text-slate-400">{section.lessons?.length || 0} lessons</span>
+                              {expandedSections.has(section.id) ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+                            </span>
+                          </button>
+                          {expandedSections.has(section.id) && section.lessons && (
+                            <div className="bg-slate-50 divide-y divide-slate-100">
+                              {section.lessons.map(lesson => (
+                                <div key={lesson.id} className="flex items-center gap-3 px-5 py-3">
+                                  {hasAccess || lesson.is_preview ? (
+                                    lesson.type === 'video'
+                                      ? <Play className="w-4 h-4 text-sky-500 shrink-0" />
+                                      : lesson.type === 'pdf'
+                                        ? <FileText className="w-4 h-4 text-red-400 shrink-0" />
+                                        : <LinkIcon className="w-4 h-4 text-slate-400 shrink-0" />
+                                  ) : (
+                                    <Lock className="w-4 h-4 text-slate-300 shrink-0" />
+                                  )}
+                                  <span className={`text-sm flex-1 ${(!hasAccess && !lesson.is_preview) ? 'text-slate-500' : 'text-slate-700'}`}>{lesson.title}</span>
+                                  {lesson.is_preview && (
+                                    <span className="text-xs text-sky-600 font-semibold bg-sky-50 border border-sky-100 px-2 py-0.5 rounded-md">Preview</span>
+                                  )}
+                                  {lesson.duration_minutes > 0 && (
+                                    <span className="text-xs text-slate-400">{lesson.duration_minutes}m</span>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </SectionShell>
+                )}
+
+                {about.payment && (
+                  <PaymentSectionView
+                    payment={about.payment}
+                    inAppNote={bdOffered ? `Paying by ${bdLabels}? You can also use the Enrol button on this page: it asks for your transaction ID, so we can confirm your payment and open the course for you.` : undefined}
+                  />
+                )}
+
+                {teacher?.bio && (
+                  <SectionShell id="instructor">
+                    <SectionHeading icon={GraduationCap} title="Your Instructor" />
+                    <div className="flex flex-col sm:flex-row gap-5 rounded-2xl border border-slate-200 p-6">
+                      {teacher.avatar_url
+                        ? <img src={teacher.avatar_url} alt="" className="w-20 h-20 rounded-2xl object-cover shrink-0" />
+                        : <span className="w-20 h-20 rounded-2xl bg-navy-900 text-gold-400 flex items-center justify-center text-2xl font-playfair font-bold shrink-0">{teacher.full_name?.[0]}</span>}
+                      <div>
+                        <p className="font-playfair text-xl font-bold text-slate-900">{teacher.full_name}</p>
+                        <p className="mt-2 leading-7 text-slate-600 whitespace-pre-line">{teacher.bio}</p>
+                      </div>
+                    </div>
+                  </SectionShell>
+                )}
+              </main>
             </div>
           </div>
         </div>
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-          <div className="lg:max-w-2xl">
-            {(course.what_you_learn as string[]).length > 0 && (
-              <section className="mb-10">
-                <h2 className="font-playfair text-2xl font-bold text-slate-900 mb-5">What You'll Learn</h2>
-                <div className="grid md:grid-cols-2 gap-3">
-                  {(course.what_you_learn as string[]).map((item, i) => (
-                    <div key={i} className="flex items-start gap-3">
-                      <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" />
-                      <span className="text-slate-700 text-sm">{item}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            <section className="mb-10">
-              <h2 className="font-playfair text-2xl font-bold text-slate-900 mb-5">Course Content</h2>
-              <p className="text-slate-500 text-sm mb-4">{sections.length} sections • {course.total_lessons} lessons • {course.duration_hours} hours total</p>
-              {!hasAccess && (
-                <div className="flex items-center gap-2 text-sm text-slate-500 bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5 mb-4">
-                  <Lock className="w-4 h-4 text-slate-400 shrink-0" />
-                  Lesson content is locked until you enrol. Lessons marked "Preview" can be watched for free.
-                </div>
-              )}
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
-                {sections.map((section, idx) => (
-                  <div key={section.id} className={idx > 0 ? 'border-t border-slate-200' : ''}>
-                    <button
-                      onClick={() => toggleSection(section.id)}
-                      className="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-slate-50 transition-colors"
-                    >
-                      <span className="font-semibold text-slate-900 text-sm">{section.title}</span>
-                      <span className="flex items-center gap-3">
-                        <span className="text-xs text-slate-400">{section.lessons?.length || 0} lessons</span>
-                        {expandedSections.has(section.id) ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
-                      </span>
-                    </button>
-                    {expandedSections.has(section.id) && section.lessons && (
-                      <div className="bg-slate-50 divide-y divide-slate-100">
-                        {section.lessons.map(lesson => (
-                          <div key={lesson.id} className="flex items-center gap-3 px-5 py-3">
-                            {hasAccess || lesson.is_preview ? (
-                              lesson.type === 'video'
-                                ? <Play className="w-4 h-4 text-sky-500 shrink-0" />
-                                : lesson.type === 'pdf'
-                                  ? <FileText className="w-4 h-4 text-red-400 shrink-0" />
-                                  : <LinkIcon className="w-4 h-4 text-slate-400 shrink-0" />
-                            ) : (
-                              <Lock className="w-4 h-4 text-slate-300 shrink-0" />
-                            )}
-                            <span className={`text-sm flex-1 ${(!hasAccess && !lesson.is_preview) ? 'text-slate-400' : 'text-slate-700'}`}>{lesson.title}</span>
-                            {lesson.is_preview && (
-                              <span className="text-xs text-sky-600 font-semibold bg-sky-50 border border-sky-100 px-2 py-0.5 rounded-md">Preview</span>
-                            )}
-                            {lesson.duration_minutes > 0 && (
-                              <span className="text-xs text-slate-400">{lesson.duration_minutes}m</span>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+        {/* Closing call to action */}
+        <section className="relative overflow-hidden bg-navy-950 text-white">
+          <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(212,175,55,0.14),transparent_60%)]" />
+          <div className="relative max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16 text-center">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-gold-400 mb-4">Maximus Academy</p>
+            {about.closing.length > 0 ? (
+              <div className="space-y-3">
+                {about.closing.map((t, i) => t.length <= 90
+                  ? <p key={i} className="font-playfair text-2xl sm:text-3xl font-bold leading-snug">{t}</p>
+                  : <p key={i} className="text-slate-300 leading-7 max-w-2xl mx-auto">{t}</p>)}
               </div>
-            </section>
-
-            {course.description && (
-              <section className="mb-10">
-                <h2 className="font-playfair text-2xl font-bold text-slate-900 mb-4">About This Course</h2>
-                <p className="text-slate-600 leading-relaxed">{course.description}</p>
-              </section>
+            ) : (
+              <p className="font-playfair text-2xl sm:text-3xl font-bold leading-snug">{course.title}</p>
             )}
+            <div className="mt-8 flex flex-wrap justify-center gap-3">
+              {hasAccess ? (
+                <button onClick={() => navigate(`/student/courses/${course.id}`)} className="px-7 py-3.5 rounded-xl bg-gold-500 hover:bg-gold-400 text-navy-950 font-bold transition-colors">Continue learning</button>
+              ) : (
+                <button onClick={scrollToEnrol} className="px-7 py-3.5 rounded-xl bg-gold-500 hover:bg-gold-400 text-navy-950 font-bold transition-colors">
+                  {isFree ? 'Enrol for free' : 'Enrol in this course'}
+                </button>
+              )}
+              <Link to="/contact" className="px-7 py-3.5 rounded-xl border border-white/25 hover:bg-white/10 font-semibold transition-colors">Ask a question</Link>
+            </div>
           </div>
-        </div>
+        </section>
       </div>
       <PublicFooter />
 

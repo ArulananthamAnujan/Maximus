@@ -122,7 +122,10 @@ export default function CourseSettings({ courseId, onSaved, onCopy }: Props) {
           </div>
           <div>
             <label htmlFor="cs-desc" className="block text-sm font-semibold text-slate-700 mb-1.5">Full description</label>
-            <textarea id="cs-desc" value={form.description} onChange={e => set('description', e.target.value)} className="input-field resize-y" rows={7} placeholder="What students will learn, what they need before starting, and who the course is for." />
+            <textarea id="cs-desc" value={form.description} onChange={e => set('description', e.target.value)} className="input-field resize-y" rows={12} placeholder="What students will learn, what they need before starting, and who the course is for." aria-describedby="cs-desc-hint" />
+            <p id="cs-desc-hint" className="text-xs text-slate-500 mt-1.5 leading-5">
+              Put each heading on its own line (for example Course Highlights, Learning Outcomes, Course Curriculum, Who Should Enrol?, Entry Requirements, Payment Instructions), with each point on its own line below it. The public course page turns these into formatted sections.
+            </p>
           </div>
           <div className="grid sm:grid-cols-2 gap-4">
             <div>
