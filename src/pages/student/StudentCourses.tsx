@@ -4,7 +4,8 @@ import { Search, Filter, BookOpen, Star, Clock, Users, CheckCircle2, Lock } from
 import DashboardLayout from '../../components/layout/DashboardLayout';
 import { studentNavItems } from './studentNav';
 import { supabase } from '../../lib/supabase';
-import { formatTaka } from '../../lib/bdPayments';
+import CurrencyToggle from '../../components/payments/CurrencyToggle';
+import { coursePriceLabel, takaEnabled, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
 import { useAuth } from '../../contexts/AuthContext';
 import { useEnrollInFreeCourse, useMyEnrollments } from '../../hooks/useProgress';
 import ProgressBar from '../../components/ui/ProgressBar';
@@ -21,6 +22,8 @@ interface CourseWithEnrollment extends Course {
 }
 
 export default function StudentCourses() {
+  const [currency] = useDisplayCurrency();
+  const taka = takaEnabled(useBdSettings());
   const { profile } = useAuth();
   const navigate = useNavigate();
   const [courses, setCourses] = useState<CourseWithEnrollment[]>([]);
@@ -181,6 +184,7 @@ export default function StudentCourses() {
             </button>
           ))}
         </div>
+        {tab === 'browse' && taka && courses.some(c => Number(c.price_bdt ?? 0) > 0) && <CurrencyToggle />}
 
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1">
@@ -289,8 +293,7 @@ export default function StudentCourses() {
                     ) : (
                       <div className="flex items-center justify-between">
                         <span className="font-bold text-lg text-navy-900 dark:text-white">
-                          {effectivelyFree ? (isOrgCourse && !isFree ? 'Included' : 'Free') : `A$${price.toFixed(2)}`}
-                          {!effectivelyFree && Number(course.price_bdt ?? 0) > 0 && <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">or {formatTaka(Number(course.price_bdt))}</span>}
+                          {effectivelyFree ? (isOrgCourse && !isFree ? 'Included' : 'Free') : coursePriceLabel(course, currency, taka).text}
                         </span>
                         <button
                           onClick={() => handleEnroll(course.id, course)}

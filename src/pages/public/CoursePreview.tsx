@@ -14,6 +14,8 @@ import { useHasCourseAccess } from '../../hooks/useAccess';
 import { useEnrollInFreeCourse } from '../../hooks/useProgress';
 import { toast as sonnerToast } from 'sonner';
 import BdPayModal from '../../components/payments/BdPayModal';
+import CurrencyToggle from '../../components/payments/CurrencyToggle';
+import { useDisplayCurrency } from '../../lib/displayCurrency';
 import { formatTaka, loadBdSettings, methodInfo, myLatestManualPayment, type BdSettings, type ManualPayment } from '../../lib/bdPayments';
 import type { Course, Section } from '../../types';
 
@@ -30,6 +32,7 @@ export default function CoursePreview() {
   const [bdSettings, setBdSettings] = useState<BdSettings | null>(null);
   const [myBd, setMyBd] = useState<ManualPayment | null>(null);
   const [showBd, setShowBd] = useState(false);
+  const [currency] = useDisplayCurrency();
   const { user, profile } = useAuth();
   const navigate = useNavigate();
 
@@ -168,6 +171,9 @@ export default function CoursePreview() {
   const priceBdt = Number(course?.price_bdt ?? 0);
   const bdOffered = priceBdt > 0 && !!bdSettings && bdSettings.accounts.length > 0;
   const bdLabels = (bdSettings?.accounts ?? []).map(a => methodInfo(a.method)?.label).filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' or $1');
+  // Visitors in Bangladesh see the Taka price and pay with bKash / Nagad / Rocket first; others see AUD
+  const showTaka = bdOffered && currency === 'BDT';
+  const finalTaka = Math.round(priceBdt * (100 - discount) / 100);
 
   if (loading) {
     return (
@@ -258,14 +264,14 @@ export default function CoursePreview() {
 
     return (
       <div>
-        {/* Price display */}
+        {/* Price: Taka for visitors in Bangladesh (when the course has a Taka price), otherwise AUD */}
         <div className="mb-5">
           <div className="flex items-baseline gap-3">
             <span className="text-4xl font-bold text-slate-900 font-playfair tracking-tight">
-              A${finalPrice.toFixed(2)}
+              {showTaka ? formatTaka(finalTaka) : `A$${finalPrice.toFixed(2)}`}
             </span>
             {discount > 0 && (
-              <span className="text-lg text-slate-400 line-through font-normal">A${price.toFixed(2)}</span>
+              <span className="text-lg text-slate-400 line-through font-normal">{showTaka ? formatTaka(priceBdt) : `A$${price.toFixed(2)}`}</span>
             )}
           </div>
           {discount > 0 && (
@@ -273,11 +279,10 @@ export default function CoursePreview() {
               {discount}% off
             </span>
           )}
-          {bdOffered && (
-            <p className="mt-1.5 text-sm text-slate-600">
-              or <strong className="text-slate-900">{formatTaka(Math.round(priceBdt * (100 - discount) / 100))}</strong> with {bdLabels}
-            </p>
+          {showTaka && (
+            <p className="mt-1.5 text-sm text-slate-600">or <strong className="text-slate-900">A${finalPrice.toFixed(2)}</strong> by card</p>
           )}
+          {bdOffered && <CurrencyToggle className="mt-3" />}
         </div>
 
         {myBd?.status === 'rejected' && (
@@ -288,25 +293,35 @@ export default function CoursePreview() {
           </div>
         )}
 
-        {/* Buy Now button */}
-        <button
-          onClick={handleBuyNow}
-          disabled={checkoutLoading}
-          className="w-full py-4 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-bold text-base rounded-xl transition-all duration-150 flex items-center justify-center gap-2.5 shadow-lg shadow-sky-600/30 hover:shadow-sky-600/40 mb-4 disabled:opacity-70 disabled:cursor-not-allowed"
-        >
-          {checkoutLoading ? (
-            <><div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" /><span>Redirecting...</span></>
-          ) : (
-            <><ShoppingCart className="w-5 h-5 shrink-0" /><span>{bdOffered ? 'Enrol Now · pay by card' : 'Enrol Now'}</span></>
-          )}
-        </button>
-
-        {bdOffered && (
+        {showTaka ? (
+          <>
+            <button
+              onClick={openBdPay}
+              className="w-full py-4 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-bold text-base rounded-xl transition-all duration-150 flex items-center justify-center gap-2.5 shadow-lg shadow-sky-600/30 hover:shadow-sky-600/40 mb-4"
+            >
+              <span aria-hidden="true" className="text-lg leading-none">৳</span><span>Enrol Now · pay with {bdLabels}</span>
+            </button>
+            <button
+              onClick={handleBuyNow}
+              disabled={checkoutLoading}
+              className="w-full -mt-2 mb-4 py-3 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-70"
+            >
+              {checkoutLoading
+                ? <><span className="w-4 h-4 border-2 border-slate-400 border-t-transparent rounded-full animate-spin" /> Redirecting...</>
+                : <><ShoppingCart className="w-4 h-4 shrink-0" /> Pay by card (A${finalPrice.toFixed(2)})</>}
+            </button>
+          </>
+        ) : (
           <button
-            onClick={openBdPay}
-            className="w-full -mt-2 mb-4 py-3 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-800 font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2"
+            onClick={handleBuyNow}
+            disabled={checkoutLoading}
+            className="w-full py-4 bg-sky-600 hover:bg-sky-700 active:bg-sky-800 text-white font-bold text-base rounded-xl transition-all duration-150 flex items-center justify-center gap-2.5 shadow-lg shadow-sky-600/30 hover:shadow-sky-600/40 mb-4 disabled:opacity-70 disabled:cursor-not-allowed"
           >
-            <span aria-hidden="true">৳</span> Pay in Taka with {bdLabels}
+            {checkoutLoading ? (
+              <><div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" /><span>Redirecting...</span></>
+            ) : (
+              <><ShoppingCart className="w-5 h-5 shrink-0" /><span>Enrol Now</span></>
+            )}
           </button>
         )}
 

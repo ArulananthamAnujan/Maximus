@@ -4,7 +4,8 @@ import { Search, Filter, Star, Clock, BookOpen, SlidersHorizontal, X } from 'luc
 import PublicHeader from '../../components/layout/PublicHeader';
 import PublicFooter from '../../components/layout/PublicFooter';
 import { supabase } from '../../lib/supabase';
-import { formatTaka } from '../../lib/bdPayments';
+import CurrencyToggle from '../../components/payments/CurrencyToggle';
+import { coursePriceLabel, takaEnabled, useBdSettings, useDisplayCurrency } from '../../lib/displayCurrency';
 import type { Course } from '../../types';
 import { CourseCardSkeleton } from '../../components/ui/LoadingSkeleton';
 
@@ -19,6 +20,7 @@ export default function Courses() {
   const [level, setLevel] = useState('All');
   const [priceFilter, setPriceFilter] = useState('All');
   const [sortBy, setSortBy] = useState('popular');
+  const bdSettings = useBdSettings();
   const [showFilters, setShowFilters] = useState(false);
   const [categories, setCategories] = useState<string[]>(['All']);
 
@@ -130,13 +132,17 @@ export default function Courses() {
                     <span className="font-bold text-slate-900">{courses.length}</span> courses found
                   </p>
                 </div>
+                <div className="flex items-center gap-3">
+                {takaEnabled(bdSettings) && courses.some(c => Number(c.price_bdt ?? 0) > 0) && <CurrencyToggle className="hidden sm:inline-flex" />}
                 <select value={sortBy} onChange={e => setSortBy(e.target.value)} className="input-field w-auto text-sm py-2">
                   <option value="popular">Most Popular</option>
                   <option value="newest">Newest</option>
                   <option value="price_low">Price: Low to High</option>
                   <option value="price_high">Price: High to Low</option>
                 </select>
+                </div>
               </div>
+              {takaEnabled(bdSettings) && courses.some(c => Number(c.price_bdt ?? 0) > 0) && <CurrencyToggle className="sm:hidden mb-4" />}
 
               {loading ? (
                 <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-6">
@@ -166,6 +172,8 @@ export default function Courses() {
 }
 
 function CourseCard({ course }: { course: Course }) {
+  const [currency] = useDisplayCurrency();
+  const taka = takaEnabled(useBdSettings());
   return (
     <div className="bg-white rounded-2xl border border-slate-100 shadow-sm group hover:shadow-xl transition-all duration-300 hover:-translate-y-1 overflow-hidden">
       <div className="relative h-44 overflow-hidden">
@@ -190,10 +198,7 @@ function CourseCard({ course }: { course: Course }) {
           <span className="flex items-center gap-1"><BookOpen className="w-3 h-3" />{course.total_lessons} lessons</span>
         </div>
         <div className="flex items-center justify-between pt-3 border-t border-slate-100">
-          <span className="font-bold text-slate-900 text-sm">
-            {course.is_free ? 'Free' : `A$${Number(course.price_amount ?? course.price ?? 0).toFixed(2)}`}
-            {!course.is_free && Number(course.price_bdt ?? 0) > 0 && <span className="block text-xs font-medium text-slate-500">or {formatTaka(Number(course.price_bdt))}</span>}
-          </span>
+          <span className="font-bold text-slate-900 text-sm">{coursePriceLabel(course, currency, taka).text}</span>
           <Link to={`/courses/${course.id}`} className="px-4 py-1.5 bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold rounded-lg transition-colors">View Course</Link>
         </div>
       </div>
